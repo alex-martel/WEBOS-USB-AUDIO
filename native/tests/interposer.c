@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 void fake_expect(snd_pcm_t **, const char *, snd_pcm_stream_t, int, int);
@@ -27,7 +28,7 @@ static void *worker(void *arg)
     return NULL;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     const snd_pcm_stream_t play = SND_PCM_STREAM_PLAYBACK;
     assert(unsetenv("UA_TEST_DEVICE") == 0);
@@ -40,6 +41,12 @@ int main(void)
     assert(setenv("UA_TEST_DECISION", "nativeSupported", 1) == 0);
     check("hw:2,0", play, "hw:2,0", 0);
     assert(setenv("UA_TEST_DECISION", "conversionCandidate", 1) == 0);
+    if (argc == 2 && !strcmp(argv[1], "disabled")) {
+        // The build without a selection provider must ignore fixture consent.
+        check("hw:2,0", play, "hw:2,0", -EBUSY);
+        return 0;
+    }
+    assert(argc == 1);
     check("hw:2,0", play, target, 0);
     check("hw:DAC,0", play, target, -EBUSY);
     check("hw:CARD=DAC,DEV=0", play, target, -EINVAL);
