@@ -1,6 +1,7 @@
 // ua.js: the JSON work for usb-audio.sh, run with the TV's own node.
 // Plain ES5 so it runs on the oldest node a webOS TV ships.
 //
+//   node ua.js playback        ALSA stream0 on stdin, playback eligibility only
 //   node ua.js list            getConfigs answer on stdin: profile.list, one per line
 //   node ua.js stock           fullDump answer on stdin: LG's own profile.list (first line "found")
 //   node ua.js array           lines on stdin: a JSON array of strings
@@ -213,13 +214,84 @@ function tone(file, seconds, side) {
     fs.writeFileSync(file, buf);
 }
 
+// Only discrete rates are understood.  Never infer support across altsets.
+function playback(text) {
+    var lines = text.split(/\r?\n/), active = false, seen = false;
+    var iface = null, altCount = 0, settings = {};
+    var alt, count = 0, s16 = false, native = false, convert = false, invalid = false;
+
+    function finish() {
+        if (!alt) { return; }
+        // Upstream excludes any S16_LE playback.  Validate the full tuple separately.
+        if (alt.format === 'S16_LE') { s16 = true; }
+        if (!/^(S16_LE|S24_3LE|S32_LE|DSD_U32_BE)$/.test(alt.format) ||
+                !/^[1-9][0-9]*$/.test(alt.channels) ||
+                !/^[1-9][0-9]*(,\s*[1-9][0-9]*)*$/.test(alt.rates)) {
+            invalid = true;
+        } else if (alt.channels === '2' && alt.rates.split(/,\s*/).indexOf('48000') !== -1) {
+            if (alt.format === 'S16_LE') { native = true; }
+            if (alt.format === 'S24_3LE' || alt.format === 'S32_LE') { convert = true; }
+        }
+        alt = null;
+    }
+
+    lines.forEach(function (raw) {
+        var line = raw.trim(), field, key;
+        if (line === 'Playback:' || line === 'Capture:') {
+            finish();
+            if (iface && !altCount) { invalid = true; }
+            iface = null;
+            active = line === 'Playback:';
+            if (active && seen) { invalid = true; }
+            if (active) { seen = true; }
+        } else if (active) {
+            if (/^Interface [0-9]+$/.test(line)) {
+                finish();
+                if (iface && !altCount) { invalid = true; }
+                iface = line;
+                altCount = 0;
+            } else if (/^Altset [0-9]+$/.test(line)) {
+                finish();
+                if (!iface || settings[iface + line]) { invalid = true; }
+                settings[iface + line] = true;
+                altCount++;
+                alt = {};
+                count++;
+            } else if (/^(Altset|Interface)\b/.test(line) && !/^(Altset|Interface) = [0-9]+$/.test(line)) {
+                invalid = true;
+            } else if (/^(Format|Channels|Rates)\b/.test(line)) {
+                field = /^(Format|Channels|Rates):\s*(.+)$/.exec(line);
+                if (!alt || !field) { invalid = true; return; }
+                key = field[1].toLowerCase();
+                if (alt[key] !== undefined) { invalid = true; }
+                // Some DACs label their DSD altset SPECIAL.  It cannot carry PCM.
+                alt[key] = key === 'format' && field[2] === 'SPECIAL DSD_U32_BE' ?
+                    'DSD_U32_BE' : field[2];
+            }
+        }
+    });
+    finish();
+    if (invalid || (iface && !altCount)) { return 'capabilitiesUnknown'; }
+    if (native) { return 'nativeSupported'; }
+    if (s16) { return 's16Advertised'; }
+    if (convert) { return 'conversionCandidate'; }
+    if (!seen && lines.some(function (line) { return line.trim() === 'Capture:'; })) {
+        return 'noPlayback';
+    }
+    return count ? 'noSupportedTuple' : 'capabilitiesUnknown';
+}
+
+module.exports.playback = playback;
+if (require.main !== module) { return; }
+
 var a = process.argv.slice(2);
 switch (a[0]) {
+case 'playback': print([playback(stdin())]); break;
 case 'list': list(); break;
 case 'stock': stock(); break;
 case 'array': array(); break;
 case 'override': override(a[1]); break;
 case 'clean': clean(a[1], a[2], a.slice(3)); break;
 case 'tone': tone(a[1], a[2], a[3]); break;
-default: fail(2, 'usage: node ua.js list|stock|array|override DB|clean DB OUT ALLOWED...|tone FILE SECONDS SIDE');
+default: fail(2, 'usage: node ua.js playback|list|stock|array|override DB|clean DB OUT ALLOWED...|tone FILE SECONDS SIDE');
 }

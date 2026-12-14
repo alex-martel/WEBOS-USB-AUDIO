@@ -1013,6 +1013,19 @@ dac_no16() {
     usb_dac
     sed -i "/^Playback:/,/^Capture:/s/Format: S16_LE/Format: ${1:-S24_3LE}/" "$UA_ROOT/proc/asound/card2/stream0"
 }
+playback_status() {
+    "$NODE0" "$ROOT/ua.js" playback < "$UA_ROOT/proc/asound/card2/stream0"
+}
+test_playback_formats() {
+    usb_dac
+    check "native stereo" is "$(playback_status)" nativeSupported
+    dac_no16 S24_3LE
+    check "16-bit capture only" is "$(playback_status)" conversionCandidate
+    cp "$FIX/compat/mixed" "$UA_ROOT/proc/asound/card2/stream0"
+    check "partial 16-bit playback" is "$(playback_status)" s16Advertised
+    : > "$UA_ROOT/proc/asound/card2/stream0"
+    check "missing format data" is "$(playback_status)" capabilitiesUnknown
+}
 test_on_picks_copy_without_16bit() {
     feeds_c2
     dac_no16 S24_3LE
@@ -1033,7 +1046,8 @@ test_on_picks_copy_without_16bit() {
 test_formats_su1_dsd() {
     feeds_c2
     usb_dac
-    awk '/^Playback:/ { print; print "  Status: Stop"; print "  Interface 1"; print "    Altset 1"; print "    Format: S32_LE"; print "    Channels: 2"; print "    Rates: 44100, 48000, 96000"; print "  Interface 1"; print "    Altset 3"; print "    Format: SPECIAL DSD_U32_BE"; print "    Channels: 2"; print "    Rates: 44100, 48000"; skip = 1; next } /^Capture:/ { skip = 0 } !skip' "$UA_ROOT/proc/asound/card2/stream0" > "$T/s0" && cp "$T/s0" "$UA_ROOT/proc/asound/card2/stream0"
+    cp "$FIX/compat/dac-dsd" "$UA_ROOT/proc/asound/card2/stream0"
+    check "32-bit PCM with DSD" is "$(playback_status)" conversionCandidate
     json
     check "formats without SPECIAL" is "$(field device.formats)" '"S32_LE DSD_U32_BE"'
     check "not 16-bit" is "$(field device.sixteenBit)" false
@@ -1611,7 +1625,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     update_newer update_same update_lang update_bad_signature update_wrong_url update_install update_install_fails update_check_edited changes \
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
-    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
+    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv playback_formats on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_curve copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_headphone_on_webos26 usbonly_headphone_reverted usbonly_headphone_user_picks_output usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done

@@ -1,6 +1,7 @@
 // Offline ES5 evaluator.  The caller supplies one complete, consistent snapshot.
 // No TV probes, filesystem access, settings or activation.
 'use strict';
+var playback = require('./ua').playback;
 
 function platformStatus(p, blockers) {
     var checks = ['abi', 'serviceScope', 'alsaSymbols', 'plug', 'preload', 'runtime'];
@@ -21,71 +22,6 @@ function platformStatus(p, blockers) {
         return 'prototypeOnly';
     }
     return 'untested';
-}
-
-// Only discrete rates are understood.  Never infer support across altsets.
-function playback(text) {
-    var lines = text.split(/\r?\n/), active = false, seen = false;
-    var iface = null, altCount = 0, settings = {};
-    var alt, count = 0, s16 = false, native = false, convert = false, invalid = false;
-
-    function finish() {
-        if (!alt) { return; }
-        // Upstream excludes any S16_LE playback.  Validate the full tuple separately.
-        if (alt.format === 'S16_LE') { s16 = true; }
-        if (!/^(S16_LE|S24_3LE|S32_LE|DSD_U32_BE)$/.test(alt.format) ||
-                !/^[1-9][0-9]*$/.test(alt.channels) ||
-                !/^[1-9][0-9]*(,\s*[1-9][0-9]*)*$/.test(alt.rates)) {
-            invalid = true;
-        } else if (alt.channels === '2' && alt.rates.split(/,\s*/).indexOf('48000') !== -1) {
-            if (alt.format === 'S16_LE') { native = true; }
-            if (alt.format === 'S24_3LE' || alt.format === 'S32_LE') { convert = true; }
-        }
-        alt = null;
-    }
-
-    lines.forEach(function (raw) {
-        var line = raw.trim(), field, key;
-        if (line === 'Playback:' || line === 'Capture:') {
-            finish();
-            if (iface && !altCount) { invalid = true; }
-            iface = null;
-            active = line === 'Playback:';
-            if (active && seen) { invalid = true; }
-            if (active) { seen = true; }
-        } else if (active) {
-            if (/^Interface [0-9]+$/.test(line)) {
-                finish();
-                if (iface && !altCount) { invalid = true; }
-                iface = line;
-                altCount = 0;
-            } else if (/^Altset [0-9]+$/.test(line)) {
-                finish();
-                if (!iface || settings[iface + line]) { invalid = true; }
-                settings[iface + line] = true;
-                altCount++;
-                alt = {};
-                count++;
-            } else if (/^(Altset|Interface)\b/.test(line) && !/^(Altset|Interface) = [0-9]+$/.test(line)) {
-                invalid = true;
-            } else if (/^(Format|Channels|Rates)\b/.test(line)) {
-                field = /^(Format|Channels|Rates):\s*(.+)$/.exec(line);
-                if (!alt || !field) { invalid = true; return; }
-                key = field[1].toLowerCase();
-                if (alt[key] !== undefined) { invalid = true; }
-                alt[key] = field[2];
-            }
-        }
-    });
-    finish();
-    if (invalid || (iface && !altCount)) { return 'capabilitiesUnknown'; }
-    if (native) { return 'nativeSupported'; }
-    if (s16) { return 's16Advertised'; }
-    if (convert) { return 'conversionCandidate'; }
-    if (!seen && lines.some(function (line) { return line.trim() === 'Capture:'; })) {
-        return 'noPlayback';
-    }
-    return count ? 'noSupportedTuple' : 'capabilitiesUnknown';
 }
 
 function usbCards(text) {

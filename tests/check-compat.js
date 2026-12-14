@@ -16,7 +16,7 @@ function snapshot() {
         },
         library: 'verified',
         cards: fixture('cards-usb').replace('[Device', '[A7P'),
-        streams: [{card: 2, id: 'A7P', device: 0, text: fixture('compat/a7p')}]
+        streams: [{card: 2, id: 'A7P', device: 0, text: fixture('stream0-usb').replace('S16_LE', 'S24_3LE')}]
     };
 }
 
@@ -45,13 +45,17 @@ check(null, function (s) {
     s.enabled = s.active = s.redirected = true;
 }, 'prototypeOnly', 'conversionCandidate');
 check('nativeSupported', function (s, stream) { stream.text = fixture('stream0-usb'); });
+check(null, function (s, stream) {
+    // A complete 16-bit stereo tuple on capture must not veto playback.
+    stream.text = stream.text.replace('Channels: 1', 'Channels: 2');
+});
 // Any playback S16_LE excludes a trial, even when only S32_LE fits the reference.
 check('s16Advertised', function (s, stream) { stream.text = fixture('compat/mixed'); });
 check('s16Advertised', function (s, stream) {
     stream.text = fixture('compat/mixed').replace('S16_LE', 'S32_LE');
 });
 check('s16Advertised', function (s, stream) {
-    stream.text = fixture('compat/d10s').replace('DSD_U32_BE', 'S16_LE');
+    stream.text = fixture('compat/dac-dsd').replace('SPECIAL DSD_U32_BE', 'S16_LE').replace('44100, 48000\n','176400\n');
 });
 // Without S16_LE, still require one complete conversion tuple.
 check('noSupportedTuple', function (s, stream) {
@@ -68,12 +72,12 @@ check(null, function (s, stream) {
     s.platform.model = 'OLED65B6EUA';
     s.cards = s.cards.replace('A7P', 'DAC');
     stream.id = 'DAC';
-    stream.text = fixture('compat/d10s');
+    stream.text = fixture('compat/dac-dsd');
 }, 'untested', 'conversionCandidate');
 check('serviceScopeUnknown', function (s, stream) {
     s.platform.model = 'OLED65B6EUA';
     delete s.platform.serviceScope;
-    stream.text = fixture('compat/d10s');
+    stream.text = fixture('compat/dac-dsd');
 }, 'serviceScopeUnknown', 'conversionCandidate');
 check(null, function (s) { s.platform.firmware = 'other'; }, 'untested');
 check(null, function (s) { s.platform.model = 'New model'; }, 'untested');
@@ -119,12 +123,12 @@ check('noPlayback', function (s, stream) { stream.text = 'Capture:\n'; });
     'Rates: 48000\nInterface 2', 'Rates: 48000\nAltset 2', 'Rates: 48000\nAltset broken', ''].forEach(function (line) {
     check('capabilitiesUnknown', function (s, stream) { stream.text = stream.text.replace('Rates: 48000', line); });
 });
-['DSD_U32_BE', 'S16_BE'].forEach(function (format, i) {
-    check(i ? 'capabilitiesUnknown' : 'noSupportedTuple', function (s, stream) {
+['DSD_U32_BE', 'SPECIAL DSD_U32_BE', 'S16_BE', 'SPECIAL S32_LE'].forEach(function (format, i) {
+    check(i >= 2 ? 'capabilitiesUnknown' : 'noSupportedTuple', function (s, stream) {
         stream.text = stream.text.replace('S24_3LE', format);
     });
 });
-check('noSupportedTuple', function (s, stream) { stream.text = stream.text.replace('48000', '480000'); });
+check('noSupportedTuple', function (s, stream) { stream.text = stream.text.replace('Rates: 48000', 'Rates: 480000'); });
 check('noSupportedTuple', function (s, stream) { stream.text = stream.text.replace('Channels: 2', 'Channels: 6'); });
 check('capabilitiesUnknown', function (s, stream) { stream.text = stream.text.replace('Interface 1', ''); });
 check('capabilitiesUnknown', function (s, stream) { stream.text = fixture('compat/mixed').replace('Altset 2', 'Altset 1'); });
