@@ -219,7 +219,11 @@
         } else if (d.present) {
             f += row(T('USB device'), '<span class="dev">' + esc(d.name) + '<small>' + esc(fmt(d)) + (d.card ? '  ·  ' + esc(T('card {n}', { n: d.card })) : '') + '</small></span>');
             // The TV keeps the stream open while it's the Sound Out, even with nothing playing
-            f += row(T('Sound to it'), d.playing ? esc(T('Yes')) : esc(T('No, not the Sound Out')), d.playing ? 'ok' : 'dim');
+            if (!copy && d.sixteenBit === false) {
+                f += row(T('Sound to it'), esc(T('No: it doesn\'t take 16-bit sound')), 'warn');
+            } else {
+                f += row(T('Sound to it'), d.playing ? esc(T('Yes')) : esc(T('No, not the Sound Out')), d.playing ? 'ok' : 'dim');
+            }
         } else if (on) {
             f += row(T('USB device'), esc(T('none plugged in')), 'dim');
         }
@@ -245,6 +249,9 @@
             else if (d.present && cp.volumeKind === 'software') { tips.push(['tip', T('This device has no volume control of its own, so USB Audio uses a software volume: set it here with ◀ ▶.')]); }
             else { tips.push(['tip', T('The USB volume is separate from the TV\'s: set it here with ◀ ▶, or let it follow the TV volume.')]); }
             if (!cp.feedFound) { tips.push(['tip', T('Silence?  Play something, then use Find the TV\'s sound.')]); }
+        }
+        if (!copy && d.present && d.sixteenBit === false) {
+            tips.push(['', T('{name} only takes {f}, and LG\'s USB output only sends 16-bit sound, so it stays silent there.  Speakers + USB plays to it: Output, below.', { name: d.name, f: d.formats })]);
         }
         if (on && !copy && s.usbOutput) { tips.push(['tip', T('Sound Mode and the equalizer show "Not Supported" on this output.  That\'s LG\'s, the same as on the OLED Flex.')]); }
         if (on && !copy && d.present && !s.usbOutput) { tips.push(['tip', T('Greyed out in LG\'s menu?  It was plugged in before USB sound was on: unplug it and plug it in again, or use it now from here.')]); }
@@ -675,6 +682,7 @@
                 row(T('Name'), esc(d.name)) + row(T('Card'), esc(d.card)) +
                 row(T('Channels'), esc(d.channels + ' (' + chName(d.channels) + ')')) +
                 row(T('Sample rates'), esc(String(d.rates).replace(/,\s*/g, ', ') + ' Hz')) +
+                (d.formats ? row(T('Formats'), esc(d.formats), d.sixteenBit === false ? 'warn' : '') : '') +
                 row(T('Sound to it'), d.playing ? esc(T('Yes')) : esc(T('No')), d.playing ? 'ok' : 'dim') + '</table>');
         },
         update: function () { showUpdate(); },

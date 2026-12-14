@@ -478,9 +478,12 @@ note_prev() {
 
 # ------------------------------------------------------------- the device
 
-# DEV_CARD, DEV_NAME, DEV_CH, DEV_RATES, DEV_PLAYING for the first USB card
+# DEV_CARD, DEV_NAME, DEV_CH, DEV_RATES, DEV_PLAYING for the first USB card,
+# and DEV_FORMATS (its playback formats) with DEV_S16 (1: it takes 16-bit).
+# LG's own USB output only ever sends 16-bit (S16_LE), so a device without
+# it, like a DAC that only takes 24 or 32 bits, stays silent there.
 device() {
-    DEV_CARD='' DEV_NAME='' DEV_CH='' DEV_RATES='' DEV_PLAYING=''
+    DEV_CARD='' DEV_NAME='' DEV_CH='' DEV_RATES='' DEV_PLAYING='' DEV_FORMATS='' DEV_S16=''
     [ -f "$ASOUND/cards" ] || return 1
     _dv=$(awk '/USB-Audio/ { n = $1; sub(/.*USB-Audio - /, ""); print n; print; exit }' "$ASOUND/cards")
     [ -n "$_dv" ] || return 1
@@ -490,6 +493,12 @@ device() {
     if [ -f "$_cd/stream0" ]; then
         DEV_CH=$(awk '/^Playback:/ { p = 1; next } /^Capture:/ { p = 0 } p && /Channels:/ && !c { c = $2 } END { print c }' "$_cd/stream0")
         DEV_RATES=$(awk '/^Playback:/ { p = 1; next } /^Capture:/ { p = 0 } p && /Rates:/ && !r { sub(/.*Rates:[ \t]*/, ""); r = $0 } END { print r }' "$_cd/stream0")
+        DEV_FORMATS=$(awk '/^Playback:/ { p = 1; next } /^Capture:/ { p = 0 } p && /Format:/ { for (i = 2; i <= NF; i++) if (!s[$i]++) o = o (o ? " " : "") $i } END { print o }' "$_cd/stream0")
+        case " $DEV_FORMATS " in *" S16_LE "*) DEV_S16=1 ;; esac
+        # No list to go by: don't claim it can't
+        [ -n "$DEV_FORMATS" ] || DEV_S16=1
+    else
+        DEV_S16=1
     fi
     grep -q RUNNING "$_cd/pcm0p/sub0/status" 2>/dev/null && DEV_PLAYING=1
     return 0
@@ -1499,6 +1508,12 @@ cmd_on() {
     _want=$(cget output)
     if [ "$_want" = copy ]; then copy_on "$_ow"; return 0; fi
     if [ -z "$_want" ] && ! check_all && copy_check; then copy_on "$_ow"; return 0; fi
+    # A plugged-in device that doesn't take 16-bit can't play LG's output
+    if [ -z "$_want" ] && device && [ -z "$DEV_S16" ] && copy_check; then
+        say "$DEV_NAME doesn't take 16-bit sound ($DEV_FORMATS), and LG's USB output only sends 16-bit."
+        copy_on "$_ow"
+        return 0
+    fi
     # From speakers + USB: stop the copy before LG takes the device
     if copying; then copy_stop; fi
     if ! check_all; then
@@ -1864,8 +1879,8 @@ status_json() {
         "$(js "$OVR")" "$(js "$KERNEL")" "$(jb "$(watch_pid)")"
     printf '"soundOutput":%s,"usbOutput":%s,"prevOutput":%s,' \
         "$(js "$SOUND")" "$(jb "$(is_usb "$SOUND" && echo 1)")" "$(js "$(cat "$PREV" 2>/dev/null)")"
-    printf '"device":{"present":%s,"card":%s,"name":%s,"channels":%s,"rates":%s,"playing":%s},' \
-        "$(jb "$DEV_NAME")" "$(js "$DEV_CARD")" "$(js "$DEV_NAME")" "$(js "$DEV_CH")" "$(js "$DEV_RATES")" "$(jb "$DEV_PLAYING")"
+    printf '"device":{"present":%s,"card":%s,"name":%s,"channels":%s,"rates":%s,"playing":%s,"formats":%s,"sixteenBit":%s},' \
+        "$(jb "$DEV_NAME")" "$(js "$DEV_CARD")" "$(js "$DEV_NAME")" "$(js "$DEV_CH")" "$(js "$DEV_RATES")" "$(jb "$DEV_PLAYING")" "$(js "$DEV_FORMATS")" "$(jb "$DEV_S16")"
     printf '"lastApply":{"time":%s,"result":%s},' "$(jn "${_lr%% *}")" "$(js "${_lr#* }")"
     printf '"mode":%s,"webos":%s,"firmware":%s}\n' "$(js "$MODE")" "$(js "$(webos)")" "$(js "$(firmware)")"
 }
@@ -1889,6 +1904,10 @@ status_text() {
     if [ -n "$DEV_NAME" ]; then
         _pl=''; [ -n "$DEV_PLAYING" ] && _pl=', playing'
         say "USB device: $DEV_NAME (card $DEV_CARD, $DEV_CH channels, $DEV_RATES Hz$_pl)"
+        if [ -z "$DEV_S16" ]; then
+            say "  It doesn't take 16-bit sound ($DEV_FORMATS), and LG's USB output only sends 16-bit, so it stays silent there."
+            copying || say "  Speakers + USB plays to it: sh usb-audio.sh output copy"
+        fi
     else
         say "USB device: none plugged in"
     fi
@@ -1924,6 +1943,10 @@ report() {
     say ""
     say "Sound cards:"
     cat "$ASOUND/cards" 2>/dev/null
+    if device; then
+        say "USB device playback: formats ${DEV_FORMATS:-?}, rates ${DEV_RATES:-?}"
+        say "  state: $(sed -n 's/^state:[[:space:]]*//p' "$ASOUND/card$DEV_CARD/pcm0p/sub0/status" 2>/dev/null | awk 'NR == 1')$(tr '\n' ' ' < "$ASOUND/card$DEV_CARD/pcm0p/sub0/hw_params" 2>/dev/null | sed 's/^/  set up: /' | cut -c 1-120)"
+    fi
     say ""
     say "Sound feeds:"
     feeds

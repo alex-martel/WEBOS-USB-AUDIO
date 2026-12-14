@@ -338,6 +338,9 @@ If it works on a computer without installing a driver, it very likely does.  Gam
 **Why does Sound Mode say "Not Supported"?**
 That's LG's: this output has no sound modes or equalizer, the same as on the OLED Flex.  Use the device's own settings instead.
 
+**My DAC or headset shows up, but there's no sound.**
+LG's USB output only ever sends 16-bit sound, and it opens the device directly, so a device that doesn't take 16-bit stays silent: some DACs only take 32-bit (the Topping D10s, SMSL SU-1), and some headsets only take packed 24-bit (the SteelSeries Arctis Nova 7P).  LG's own code does this, the same on the OLED Flex.  USB Audio reads the formats a device takes and says so in the app ("Sound to it: No: it doesn't take 16-bit sound") and in `status`.  [Speakers + USB](#speakers--usb) plays to these devices, at their own bit depth, and "on" picks it by itself when such a device is plugged in.  Thanks to alex-martel and akc231, who tracked this down in LG's `libumi`.
+
 **Can I use a USB headset and my soundbar at the same time?**
 With LG's USB output, no: Sound Out is one output at a time, as with LG's other outputs, and unplugging the headset puts the soundbar back.  With [Speakers + USB](#speakers--usb) (new in 1.1.0), yes: the TV keeps its Sound Out, speakers or soundbar, and the headset gets a copy.
 
@@ -363,6 +366,7 @@ Yes.  Free and open source under the [MIT License](LICENSE), with no ads, tracki
 
 - **"No root access" in the app:** open the Homebrew Channel once and check it says the system is rooted, then open USB Audio again.
 - **USB Device is greyed out in LG's menu:** the device was plugged in before USB sound was on.  Unplug it and plug it in again, or choose **Use the USB device now**.
+- **No sound, and Sound to it says the device doesn't take 16-bit sound:** LG's output can't play to it.  Pick **Speakers + USB** under Output.
 - **No sound, but it says Sound goes to USB:** turn the volume up (some devices start quiet), run **Test sound**, and try the device on a computer.  A USB hub without its own power can be too weak for some devices: plug it into the TV directly.
 - **Not available on this TV:** the app says which part is missing.  A [TV report](https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/issues/new?template=tv-report.yml) with **Help and report** helps us see why.
 - **Updates says it couldn't check:** the TV needs to reach `github.com`.  USB sound works the same without it.

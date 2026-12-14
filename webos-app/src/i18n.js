@@ -242,6 +242,9 @@
         '{d} dB at most': '{d} dB como máximo',
         'not needed': 'no hizo falta',
         'Dropouts': 'Cortes',
+        'No: it doesn\'t take 16-bit sound': 'No: no acepta sonido de 16 bits',
+        '{name} only takes {f}, and LG\'s USB output only sends 16-bit sound, so it stays silent there.  Speakers + USB plays to it: Output, below.': '{name} solo acepta {f}, y la salida USB de LG solo envía sonido de 16 bits, así que ahí se queda en silencio.  Altavoces + USB sí suena en él: Salida, abajo.',
+        'Formats': 'Formatos',
         'Tune': 'Ajustes',
         'Equalizer': 'Ecualizador',
         'Boost': 'Refuerzo',
@@ -547,6 +550,9 @@
         '{d} dB at most': 'не больше {d} дБ',
         'not needed': 'не понадобился',
         'Dropouts': 'Пропадания',
+        'No: it doesn\'t take 16-bit sound': 'Нет: не принимает 16-битный звук',
+        '{name} only takes {f}, and LG\'s USB output only sends 16-bit sound, so it stays silent there.  Speakers + USB plays to it: Output, below.': '{name} принимает только {f}, а USB-выход LG отправляет только 16-битный звук, поэтому там оно молчит.  «Динамики + USB» на нём играет: «Выход» ниже.',
+        'Formats': 'Форматы',
         'Tune': 'Настройка',
         'Equalizer': 'Эквалайзер',
         'Boost': 'Усиление',
@@ -633,6 +639,7 @@
     // The script's messages after an action (and a start's result, in Last
     // start), line by line.  "  - " starts a reason in a list.
     var esScript = [
+        [/^(.+) doesn't take 16-bit sound \((.+)\), and LG's USB output only sends 16-bit\.$/, '$1 no acepta sonido de 16 bits ($2), y la salida USB de LG solo envía 16 bits.'],
         [/^(\s*- )?It isn't running as root\.  Root through the Homebrew Channel is needed\.$/, '$1No se está ejecutando como root.  Hace falta root a través del Homebrew Channel.'],
         [/^(\s*- )?This TV has no node, which it needs to read and write configd's settings safely\.$/, '$1Este televisor no tiene node, que hace falta para leer y escribir los ajustes de configd con seguridad.'],
         [/^(\s*- )?This TV's sound daemon \(audiod\) doesn't know the USB sound output\.$/, '$1El servicio de sonido de este televisor (audiod) no conoce la salida de sonido USB.'],
@@ -707,6 +714,7 @@
     ];
 
     var ruScript = [
+        [/^(.+) doesn't take 16-bit sound \((.+)\), and LG's USB output only sends 16-bit\.$/, '$1 не принимает 16-битный звук ($2), а USB-выход LG отправляет только 16 бит.'],
         [/^(\s*- )?It isn't running as root\.  Root through the Homebrew Channel is needed\.$/, '$1Работает не от root.  Нужен root через Homebrew Channel.'],
         [/^(\s*- )?This TV has no node, which it needs to read and write configd's settings safely\.$/, '$1На этом телевизоре нет node, а он нужен, чтобы безопасно читать и менять настройки configd.'],
         [/^(\s*- )?This TV's sound daemon \(audiod\) doesn't know the USB sound output\.$/, '$1Звуковая служба этого телевизора (audiod) не знает USB-выхода звука.'],

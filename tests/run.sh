@@ -1007,6 +1007,47 @@ test_copy_chosen_on_lg_tv() {
     check "output copy" is "$(field output)" '"copy"'
     check "lg supported" is "$(field lgSupported)" true
 }
+# A DAC that only takes 24-bit (packed) or 32-bit, like the Arctis Nova 7P
+# (S24_3LE) or the Topping D10s (S32_LE): LG's output can't play to it
+dac_no16() {
+    usb_dac
+    sed -i "/^Playback:/,/^Capture:/s/Format: S16_LE/Format: ${1:-S24_3LE}/" "$UA_ROOT/proc/asound/card2/stream0"
+}
+test_on_picks_copy_without_16bit() {
+    feeds_c2
+    dac_no16 S24_3LE
+    run on
+    check "exit 0" is "$RC" 0
+    check "says why" has "doesn't take 16-bit sound (S24_3LE)"
+    check "copying" test -f "$(DATA)/copying"
+    check "LG's flag not added" live_is_stock
+    json
+    check "json formats" is "$(field device.formats)" '"S24_3LE"'
+    check "json not 16-bit" is "$(field device.sixteenBit)" false
+    run status
+    check "status explains" has "only sends 16-bit"
+    run report
+    check "report formats" has "formats S24_3LE"
+}
+test_on_lg_chosen_without_16bit() {
+    feeds_c2
+    dac_no16 S32_LE
+    run output lg
+    run on
+    check "LG's output, as chosen" test -f "$(DATA)/added"
+    check "not copying" test ! -f "$(DATA)/copying"
+    run status
+    check "status points to the copy" has "output copy"
+}
+test_plug_16bit_stays_lg() {
+    feeds_c2
+    run on
+    usb_dac
+    UA_AUTO_SYNC=1 run sound-event tv_speaker usb_speaker
+    check "not copying" test ! -f "$(DATA)/copying"
+    json
+    check "json 16-bit" is "$(field device.sixteenBit)" true
+}
 test_copy_switch_from_lg() {
     feeds_c2
     run on
@@ -1421,7 +1462,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     update_newer update_same update_lang update_bad_signature update_wrong_url update_install update_install_fails update_check_edited changes \
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
-    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
+    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_find_feed_silent copy_volume copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done

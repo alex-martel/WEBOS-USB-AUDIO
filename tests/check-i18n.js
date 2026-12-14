@@ -58,7 +58,7 @@ var body = whyBody + sh.split('# -----------------------------------------------
 body += '\nsay "$DATA is a link, not a folder.  Nothing was changed."';
 var sample = {
     '$FLAG': 'usbSoundOutput', '$DB': '/var/preferences/configd_factory_db.json', '$CLEAN': 'busy', '$_to': 'tv_speaker',
-    '$DEV_NAME': 'USB Audio Device', '$_side': 'left', '$(sound_get)': 'usb_speaker', '$DATA': '/var/lib/webosbrew/usb-audio',
+    '$DEV_NAME': 'USB Audio Device', '$DEV_FORMATS': 'S24_3LE', '$_side': 'left', '$(sound_get)': 'usb_speaker', '$DATA': '/var/lib/webosbrew/usb-audio',
     '$_left': 'app.tivibro.tv'
 };
 // Its one message with quotes inside a $( ): the owners left, one line
