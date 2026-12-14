@@ -29,6 +29,8 @@ SHOTS = [
     ('tv-help', 'playing', ['ArrowRight', 'ArrowRight', 'ArrowDown', 'Enter']),
     ('tv-update', 'playing&upd=1', []),
     ('tv-update-notes', 'playing&upd=1', ['Enter']),
+    ('tv-update-long', 'playing&upd=1&long=1', ['Enter']),
+    ('tv-update-long-scrolled', 'playing&upd=1&long=1', ['Enter', 'ArrowDown', 'ArrowDown']),
     ('tv-updating', 'playing&upd=1', ['Enter', 'Enter']),
     ('tv-whatsnew', 'playing&updated=1.0.0', []),
     ('tv-uptodate', 'playing', ['ArrowRight', 'ArrowRight']),

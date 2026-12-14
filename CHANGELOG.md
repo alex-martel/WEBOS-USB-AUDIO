@@ -2,6 +2,12 @@
 
 Every change that matters to someone using USB Audio, newest first.  The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).  The same changes in other languages: [Русский](docs/changelog.ru.md), [Español](docs/changelog.es.md).
 
+## [Unreleased]
+
+### Fixed
+
+- **Long release notes scroll.**  In the update preview, What's new and long results, ▲ ▼ on the remote (or the pointer's wheel) scroll text that's taller than its box, and a fade shows there's more.  Before, the rest was cut off.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added

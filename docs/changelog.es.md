@@ -2,6 +2,12 @@
 
 Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En inglés: [CHANGELOG.md](../CHANGELOG.md).
 
+## [Unreleased]
+
+### Fixed
+
+- **Las notas largas se desplazan.**  En la vista previa de la actualización, en Novedades y en los resultados largos, ▲ ▼ del mando (o la rueda del puntero) desplazan el texto más alto que su recuadro, y un degradado indica que hay más.  Antes, el resto quedaba cortado.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added

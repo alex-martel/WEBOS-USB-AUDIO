@@ -395,8 +395,21 @@
         overlayMode = mode;
         $('overlay-title').textContent = title;
         $('overlay-body').innerHTML = body;
-        $('overlay-hint').textContent = hint || '';
         $('overlay').className = 'overlay';
+        // Long text (release notes, a report) scrolls with ▲ ▼
+        var sc = scroller();
+        if (sc) { sc.scrollTop = 0; sc.onscroll = function () { scrollMarks(sc); }; scrollMarks(sc); }
+        $('overlay-hint').textContent = (sc && hint ? T('▲ ▼ scrolls.') + '  ' : '') + (hint || '');
+    }
+    // The part of the overlay that's taller than its box, if any
+    function scroller() {
+        var els = Array.prototype.slice.call($('overlay-body').querySelectorAll('.notes, pre'));
+        for (var i = 0; i < els.length; i++) { if (els[i].scrollHeight > els[i].clientHeight + 4) { return els[i]; } }
+        return null;
+    }
+    function scrollMarks(sc) {
+        var below = sc.scrollTop + sc.clientHeight < sc.scrollHeight - 4;
+        sc.className = sc.className.replace(/ ?(more-below|more-above)/g, '') + (below ? ' more-below' : '') + (sc.scrollTop > 4 ? ' more-above' : '');
     }
     function closeOverlay() {
         var after = onClose;
@@ -981,6 +994,11 @@
             e.preventDefault();
             if (overlayMode === 'busy') { return; }
             if (overlayMode === 'eq' && eqEdit) { eqKey(k); return; }
+            if (k === KEY.UP || k === KEY.DOWN) {
+                var sc = scroller();
+                if (sc) { sc.scrollTop += (k === KEY.DOWN ? 1 : -1) * Math.round(sc.clientHeight * 0.6); scrollMarks(sc); }
+                return;
+            }
             if (k === KEY.ENTER && overlayMode === 'confirm' && onConfirm) { var fn = onConfirm; onConfirm = null; fn(); }
             else if (k === KEY.ENTER || isBack(k)) { closeOverlay(); }
             return;

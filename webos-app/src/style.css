@@ -80,7 +80,7 @@ footer .right { margin: 0 0 0 auto; font-family: "DejaVu Sans Mono", monospace; 
 .panel-title:before { content: "> "; color: #a78bfa; }
 .panel-body { font-size: 27px; color: #d7d2e2; line-height: 1.45; }
 .panel-body p { margin: 0 0 14px; }
-.panel-body pre { white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; font-size: 22px; color: #ece9f3; background: #0a0811; border: 1px solid rgba(167, 139, 250, .15); border-radius: 12px; padding: 14px 18px; margin: 6px 0 16px; max-height: 520px; overflow: hidden; }
+.panel-body pre { white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; font-size: 22px; color: #ece9f3; background: #0a0811; border: 1px solid rgba(167, 139, 250, .15); border-radius: 12px; padding: 14px 18px; margin: 6px 0 16px; max-height: 520px; overflow-y: auto; }
 .panel-hint { margin-top: 28px; color: #878196; font-size: 22px; }
 .spinner { width: 54px; height: 54px; border: 6px solid #2d2642; border-top-color: #a78bfa; border-radius: 50%; animation: spin 1s linear infinite; display: inline-block; vertical-align: middle; margin-right: 24px; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -209,7 +209,7 @@ footer { bottom: 44px; left: 100px; right: 100px; font-size: 26px; }
 .pick div { font-family: "DejaVu Sans Mono", monospace; font-size: 23px; padding: 10px 18px; border-radius: 12px; border: 2px solid transparent; color: #d7d2e2; margin-bottom: 6px; }
 .pick div.sel { border-color: #a78bfa; background: rgba(167, 139, 250, .12); color: #fff; }
 .pick div small { display: block; font-family: Inter, sans-serif; font-size: 20px; color: #a19bae; margin-top: 2px; }
-.notes { white-space: pre-wrap; font-size: 22px; color: #e4dfec; max-height: 430px; overflow: hidden; }
+.notes { white-space: pre-wrap; font-size: 22px; color: #e4dfec; max-height: 430px; overflow-y: auto; }
 
 /* Popups: bigger text, readable from the couch on smaller TVs too */
 .panel { width: 1560px; max-height: 1000px; overflow: hidden; padding: 50px 64px; }
@@ -229,7 +229,12 @@ footer { bottom: 44px; left: 100px; right: 100px; font-size: 26px; }
 .panel.long .panel-body { font-size: 30px; }
 
 /* Release notes */
-.notes { max-height: 600px; overflow: hidden; }
+.notes { max-height: 600px; overflow-y: auto; scroll-behavior: smooth; }
+/* Scrolls with ▲ ▼ or the pointer's wheel: no scrollbar, a fade where there's more */
+.notes::-webkit-scrollbar, .panel-body pre::-webkit-scrollbar { display: none; }
+.notes.more-below, .panel-body pre.more-below { -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent); }
+.notes.more-above.more-below, .panel-body pre.more-above.more-below { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 80%, transparent); }
+.notes.more-above, .panel-body pre.more-above { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%); }
 .notes h4 { font-family: "DejaVu Sans Mono", monospace; font-size: 28px; color: #a78bfa; margin: 10px 0 6px; }
 .notes ul { margin: 0 0 8px; padding-left: 30px; }
 .notes li { margin-bottom: 8px; }
