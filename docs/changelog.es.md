@@ -2,13 +2,20 @@
 
 Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En inglés: [CHANGELOG.md](../CHANGELOG.md).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-14
 
 ### Added
 
-- **Solo USB.**  Altavoces + USB sin los altavoces: mientras el dispositivo USB está conectado, el volumen del televisor baja a 0, así que sus altavoces o la barra de sonido se callan, y el dispositivo USB sigue sonando a su nivel (la copia se toma antes del volumen del televisor).  El volumen vuelve al desconectar el dispositivo, al desactivar Solo USB o al apagar el sonido USB.  Un interruptor en la pestaña Sonido, o `set usbonly on`.
-- **El copiador en el televisor.**  Compilado con tiempo de 32 bits, como los programas del propio televisor: el tiempo de 64 bits que usan por defecto los compiladores nuevos cambia el tamaño de las llamadas de sonido, y los kernels de LG las rechazan, así que 1.1.x volvía a `alsaloop`.  Además pregunta qué formatos acepta un dispositivo antes de probar ninguno, y arranca la fuente él mismo.
-- **Corregido:** el volumen propio del copiador se quedaba en silencio con un dispositivo que tiene control de volumen propio.  El silencio usado al devolver el sonido usaba un campo equivocado de `master/muteVolume`.
+- **Solo USB.**  Altavoces + USB sin los altavoces: mientras el dispositivo USB está conectado, el volumen del televisor baja a 0, así que sus altavoces o la barra de sonido se callan, y el dispositivo USB sigue sonando a su nivel (la copia se toma antes del volumen del televisor).  El volumen vuelve al desconectar el dispositivo, al desactivar Solo USB o al apagar el sonido USB.  No silencia (LG deja el icono de silencio en pantalla) ni cambia la Salida de sonido (una barra de sonido en HDMI(ARC) la recupera).  Un interruptor en la pestaña Sonido, o `set usbonly on`.
+
+### Fixed
+
+- **El copiador funciona en el televisor.**  En 1.1.x se compilaba con el tiempo de 64 bits que usan por defecto los compiladores nuevos.  Eso cambia el tamaño de sus llamadas de sonido y los kernels de LG las rechazan, así que Altavoces + USB volvía a `alsaloop`, que podía sonar demasiado lento o rápido.  Ahora se compila con tiempo de 32 bits, como los programas del propio televisor, y arranca la fuente él mismo.  Probado en un LG C2: sincronizado, sin cortes, cerca del 6% de un núcleo.
+- **Se saltan las fuentes a velocidad equivocada.**  Algunas fuentes de LG van al doble de velocidad cuando la Salida de sonido no es USB.  Una fuente a más de 1,5 veces o a menos de la mitad de la velocidad correcta ahora se marca y se usa la siguiente.
+- **El reloj del copiador.**  El retardo USB se sobrestima en los televisores LG, lo que dejaba la corrección del reloj en su límite.  Ahora el objetivo es el retardo medido en el primer segundo.
+- **Copiador en silencio en algunos dispositivos.**  En un dispositivo con control de volumen propio, el volumen propio del copiador se quedaba en silencio.
+- **Al devolver el sonido.**  El silencio antes de cambiar la Salida de sonido usaba un campo equivocado de `master/muteVolume`, así que el televisor no se silenciaba durante el cambio.
+- **Sin avisos del kernel.**  El copiador ya no pregunta a los dispositivos de captura de LG qué formatos aceptan, lo que provocaba avisos del kernel de su controlador.
 
 ## [1.1.1] - 2026-12-14
 

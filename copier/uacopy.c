@@ -658,10 +658,10 @@ static struct pcm *open_dev(unsigned card, unsigned dev, unsigned flags, const i
                             const unsigned *rates, int nr, unsigned period_ms, unsigned buffer_ms,
                             unsigned start_ms, int *fmt_out, unsigned *rate_out)
 {
-    /* Ask the device what it takes first: some of LG's drivers log a kernel
-     * warning when hw_params fails, so formats and rates it doesn't take
-     * are never tried */
-    struct pcm_params *pp = pcm_params_get(card, dev, flags);
+    /* Ask the USB device which formats and rates it takes.  Not LG's own
+     * capture devices: probing those sets off their driver's warnings
+     * ("hma_free no such chunk"), and they take what's tried anyway. */
+    struct pcm_params *pp = (flags & PCM_IN) ? NULL : pcm_params_get(card, dev, flags);
     unsigned rmin = pp ? pcm_params_get_min(pp, PCM_PARAM_RATE) : 0;
     unsigned rmax = pp ? pcm_params_get_max(pp, PCM_PARAM_RATE) : 0;
     for (int r = 0; r < nr; r++) {

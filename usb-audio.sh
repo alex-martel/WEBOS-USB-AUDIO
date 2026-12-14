@@ -84,7 +84,7 @@
 #
 # Paths can be moved under UA_ROOT for the tests.
 
-VERSION="1.1.1"
+VERSION="1.2.0"
 R="${UA_ROOT:-}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 SELF="$HERE/usb-audio.sh"
@@ -1224,7 +1224,7 @@ copy_engine() {
     copy_note "playing card=$1 feed=$_fd engine=$_en format=$_fm delay=$_dl channels=$(c_chan "$2") volume=$([ -n "$_soft" ] && echo software || echo hardware) follow=$(c_follow)"
     # Until every process of ours has stopped, or the device or copy mode is
     # gone.  It fades in over two seconds; then the follower takes over.
-    _tick=0 _heal='' _ur0=0 _urt=$(now) _pp=
+    _tick=0 _heal='' _ur0=0 _urt=$(now) _pp='' _pt=
     while :; do
         _any=''
         for _k in $_engkids; do alive "$_k" && _any=1; done
@@ -1232,15 +1232,25 @@ copy_engine() {
         if [ ! -d "$ASOUND/card$1" ] || ! copying || [ "$(cat "$COPY_PID" 2>/dev/null)" != "$$" ]; then break; fi
         _tick=$((_tick + 1))
         # The feed's speed, every 5 seconds: under half speed is a stalled
-        # feed, so mark it and let the next one take over
+        # feed, and over 1.5 times (some of LG's feeds run at double speed
+        # when Sound Out isn't USB) plays too fast.  Either way, mark it and
+        # let the next one take over
         if [ $(( _tick % 5 )) -eq 3 ]; then
             _pn=$(feed_pos "$_fd")
-            if [ -n "$_pn" ] && [ -n "${_pp:-}" ] && [ "$_pn" -ge "$_pp" ] && [ $(( _pn - _pp )) -lt 120000 ]; then
-                printf '%s\n' "$_fd" >> "$FEED_SLOW"
-                log_change feed-slow "hw:$_fd gave $(( (_pn - _pp) / 5 )) frames a second"
-                break
+            _tn=$(now)
+            if [ -n "$_pn" ] && [ -n "${_pp:-}" ] && [ "$_pn" -ge "$_pp" ]; then
+                _fs=$(( _tn - _pt ))
+                if [ $(( _pn - _pp )) -lt 120000 ]; then
+                    printf '%s\n' "$_fd" >> "$FEED_SLOW"
+                    log_change feed-slow "hw:$_fd gave $(( (_pn - _pp) / 5 )) frames a second"
+                    break
+                elif [ "$_fs" -ge 4 ] && [ $(( (_pn - _pp) / _fs )) -gt 72000 ]; then
+                    printf '%s\n' "$_fd" >> "$FEED_SLOW"
+                    log_change feed-fast "hw:$_fd gave $(( (_pn - _pp) / _fs )) frames a second"
+                    break
+                fi
             fi
-            _pp=$_pn
+            _pp=$_pn _pt=$_tn
         fi
         case "$_tick" in
             1) vol_set "$1" $(( _target / 2 )) ;;

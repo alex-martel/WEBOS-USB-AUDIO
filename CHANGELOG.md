@@ -2,13 +2,20 @@
 
 Every change that matters to someone using USB Audio, newest first.  The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).  The same changes in other languages: [Русский](docs/changelog.ru.md), [Español](docs/changelog.es.md).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-14
 
 ### Added
 
-- **USB only.**  Speakers + USB without the speakers: while the USB device is plugged in, the TV's volume goes to 0, so its speakers or soundbar go quiet, and the USB device keeps playing at its own level (the copy is taken before the TV's volume).  The volume comes back when the device is unplugged, USB only is turned off, or USB sound is.  A toggle on the Sound tab, or `set usbonly on`.
-- **The copier on the TV.**  Built with 32-bit time, as the TV's own programs are: the 64-bit time that newer compilers default to changes the sound calls' sizes, and LG's kernels refuse those, so 1.1.x fell back to `alsaloop`.  It also asks a device which formats it takes before trying any, and starts the feed itself.
-- **Fixed:** the copier's own volume stayed muted on a device with its own volume control.  The mute used when handing the sound back used the wrong field for `master/muteVolume`.
+- **USB only.**  Speakers + USB without the speakers: while the USB device is plugged in, the TV's volume goes to 0, so its speakers or soundbar go quiet, and the USB device keeps playing at its own level (the copy is taken before the TV's volume).  The volume comes back when the device is unplugged, USB only is turned off, or USB sound is.  It doesn't mute (LG keeps the mute icon on screen) and doesn't change Sound Out (a soundbar on HDMI(ARC) takes it back).  A toggle on the Sound tab, or `set usbonly on`.
+
+### Fixed
+
+- **The copier runs on the TV.**  In 1.1.x it was built with the 64-bit time that newer compilers default to.  That changes the size of its sound calls, and LG's kernels refuse them, so Speakers + USB fell back to `alsaloop`, which could play too slow or too fast.  Now it's built with 32-bit time, as the TV's own programs are, and starts the feed itself.  Checked on an LG C2: in sync, no dropouts, about 6% of one core.
+- **Feeds at the wrong speed are skipped.**  Some of LG's feeds run at double speed when Sound Out isn't USB.  A feed over 1.5 times or under half the right speed is now marked and the next one is used.
+- **The copier's clock.**  The USB delay over-reports on LG TVs, which pinned the clock correction at its limit.  The target is now the delay measured in the first second.
+- **Silent copier on some devices.**  On a device with its own volume control, the copier's own volume stayed muted.
+- **Handing the sound back.**  The mute before switching Sound Out used the wrong field for `master/muteVolume`, so the TV wasn't muted while it switched.
+- **No kernel warnings.**  The copier no longer asks LG's own capture devices which formats they take, which set off their driver's kernel warnings.
 
 ## [1.1.1] - 2026-12-14
 
