@@ -2,6 +2,12 @@
 
 Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En inglés: [CHANGELOG.md](../CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **Solo USB.**  Altavoces + USB sin los altavoces: mientras el dispositivo USB está conectado, la Salida de sonido pasa a Óptica (o a HDMI(ARC) si se usa la óptica), así que los altavoces del televisor se callan y solo suena el dispositivo USB.  La salida anterior vuelve, nunca fuerte, al desconectar el dispositivo, al desactivar Solo USB o al apagar el sonido USB.  Un interruptor en la pestaña Sonido, o `set usbonly on`.
+
 ## [1.1.1] - 2026-12-14
 
 ### Fixed

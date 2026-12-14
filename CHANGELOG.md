@@ -2,6 +2,12 @@
 
 Every change that matters to someone using USB Audio, newest first.  The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).  The same changes in other languages: [Русский](docs/changelog.ru.md), [Español](docs/changelog.es.md).
 
+## [Unreleased]
+
+### Added
+
+- **USB only.**  Speakers + USB without the speakers: while the USB device is plugged in, Sound Out moves to Optical (or HDMI(ARC) when Optical is in use), so the TV's own speakers go quiet and only the USB device plays.  The output from before comes back, never loud, when the device is unplugged, USB only is turned off, or USB sound is.  A toggle on the Sound tab, or `set usbonly on`.
+
 ## [1.1.1] - 2026-12-14
 
 ### Fixed

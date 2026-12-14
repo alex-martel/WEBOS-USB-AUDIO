@@ -299,6 +299,11 @@
         $('vol-val').textContent = volOk ? '◀ ' + cp.volume + '% ▶' : '';
         $('vol-hint').textContent = !d.present ? T('plug in a USB headset, speaker or DAC') :
             (cp.follow ? T('follows the TV volume') : T('◀ ▶ to change, up to {cap}%', { cap: cp.volumeCap || 100 }));
+        $('usbonly-row').style.display = showCopy ? '' : 'none';
+        $('tog-usbonly').className = 'tog' + (cp.usbOnly ? ' on' : '');
+        $('usbonly-hint').textContent = cp.usbOnly
+            ? (cp.usbOnlyActive ? T('on: the TV\'s speakers are quiet; they come back when the USB device is unplugged') : T('on: the TV\'s speakers go quiet when a USB device is plugged in'))
+            : T('off: the TV\'s own Sound Out keeps playing too');
         $('follow-row').style.display = showCopy ? '' : 'none';
         $('tog-follow').className = 'tog' + (cp.follow ? ' on' : '');
         $('follow-hint').textContent = cp.follow ? T('the remote sets the USB volume too') : T('off: the USB volume is set here');
@@ -638,6 +643,10 @@
         },
         delay: function () {
             message(T('Audio delay'), p(esc(T('Press ◀ or ▶ on this row to change it, 20 ms at a time.  Lower is closer to the picture; if the sound crackles, raise it.'))));
+        },
+        usbonly: function () {
+            var cp = (state && state.copy) || {};
+            act(T('Saving'), 'set usbonly ' + (cp.usbOnly ? 'off' : 'on'), function (ok, text) { if (ok) { closeOverlay(); } else { message(T('Something went wrong'), pre(text)); } });
         },
         follow: function () {
             var cp = (state && state.copy) || {};

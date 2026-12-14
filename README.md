@@ -159,7 +159,7 @@ LG's USB output (the default) makes the USB device the TV's Sound Out, so the sp
 
 | | LG's USB output | Speakers + USB |
 |---|---|---|
-| **TV speakers, soundbar** | Quiet while the USB device plays | Keep playing |
+| **TV speakers, soundbar** | Quiet while the USB device plays | Keep playing, or quiet with **USB only** |
 | **Volume** | The remote | **USB volume** in the app (◀ ▶), kept for each device, or **Follow the TV volume** so the remote sets it too |
 | **Lip sync** | LG's own | **Audio delay** in the app (◀ ▶), 20 to 1000 ms, kept for each device |
 | **Equalizer** | LG's menu shows "Not Supported" | Presets, five bands of its own, or an AutoEQ headphone profile, kept for each device |
@@ -199,6 +199,7 @@ From `python3 copier/measure.py`, which CI runs on every change, both on a compu
 On the **Sound** tab:
 
 - **USB volume.**  Set with ◀ ▶ and kept for each USB device, starting at 30%.  On a device with its own volume control, USB Audio sets that.  On one without (many DACs and some headsets), the copier's own volume does it.
+- **USB only.**  For the USB device alone: while it's plugged in, Sound Out moves to Optical (HDMI(ARC) if Optical is the one in use), so the TV's speakers go quiet and the copy carries on.  The output from before comes back, never loud, when the device is unplugged or USB only is turned off.  Anything plugged into that optical port would play too.
 - **Follow the TV volume.**  On: the remote's volume buttons move the USB volume too, from where it was set, and mute mutes it.  Each step of the TV's volume is 2 dB by default (**Follow step** on the Tune tab, 1 to 6 dB), never above the volume limit.
 - **Audio delay.**  Set with ◀ ▶ and kept for each USB device, since a USB headset and a USB DAC lag differently.  If the copy keeps breaking up, USB Audio adds 40 ms by itself (up to 400 ms), restarts it, and the app says so.
 
@@ -339,7 +340,7 @@ If it works on a computer without installing a driver, it very likely does.  Gam
 That's LG's: this output has no sound modes or equalizer, the same as on the OLED Flex.  Use the device's own settings instead.
 
 **My DAC or headset shows up, but there's no sound.**
-LG's USB output only ever sends 16-bit sound, and it opens the device directly, so a device that doesn't take 16-bit stays silent: some DACs only take 32-bit (the Topping D10s, SMSL SU-1), and some headsets only take packed 24-bit (the SteelSeries Arctis Nova 7P).  LG's own code does this, the same on the OLED Flex.  USB Audio reads the formats a device takes and says so in the app ("Sound to it: No: it doesn't take 16-bit sound") and in `status`.  [Speakers + USB](#speakers--usb) plays to these devices, at their own bit depth, and "on" picks it by itself when such a device is plugged in.  Thanks to alex-martel and akc231, who tracked this down in LG's `libumi`.
+LG's USB output only ever sends 16-bit sound, and it opens the device directly, so a device that doesn't take 16-bit stays silent: some DACs only take 32-bit (the Topping D10s, SMSL SU-1), and some headsets only take packed 24-bit (the SteelSeries Arctis Nova 7P).  LG's own code does this, the same on the OLED Flex.  USB Audio reads the formats a device takes and says so in the app ("Sound to it: No: it doesn't take 16-bit sound") and in `status`.  [Speakers + USB](#speakers--usb) plays to these devices, at their own bit depth, and "on" picks it by itself when such a device is plugged in.  With **USB only** on, the TV's speakers stay quiet, so the sound comes from the device alone.  Thanks to alex-martel and akc231, who tracked this down in LG's `libumi`.
 
 **Can I use a USB headset and my soundbar at the same time?**
 With LG's USB output, no: Sound Out is one output at a time, as with LG's other outputs, and unplugging the headset puts the soundbar back.  With [Speakers + USB](#speakers--usb) (new in 1.1.0), yes: the TV keeps its Sound Out, speakers or soundbar, and the headset gets a copy.
