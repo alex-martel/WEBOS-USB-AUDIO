@@ -2,6 +2,12 @@
 
 Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En inglés: [CHANGELOG.md](../CHANGELOG.md).
 
+## [1.1.1] - 2026-12-14
+
+### Fixed
+
+- **Los formatos de un DAC, sin ruido.**  Un DAC que también reproduce DSD mostraba "SPECIAL" entre sus formatos en la app y en el informe (como el SMSL SU-1 del #3).  Ahora solo muestra los formatos reales, como "S32_LE DSD_U32_BE".
+
 ## [1.1.0] - 2026-12-13
 
 ### Added

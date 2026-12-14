@@ -2,6 +2,12 @@
 
 Every change that matters to someone using USB Audio, newest first.  The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).  The same changes in other languages: [Русский](docs/changelog.ru.md), [Español](docs/changelog.es.md).
 
+## [1.1.1] - 2026-12-14
+
+### Fixed
+
+- **A DAC's formats listed cleanly.**  A DAC that also plays DSD showed "SPECIAL" among its formats in the app and the report (as with the SMSL SU-1 in #3).  It now shows only the real formats, like "S32_LE DSD_U32_BE".
+
 ## [1.1.0] - 2026-12-13
 
 ### Added

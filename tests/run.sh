@@ -1029,6 +1029,15 @@ test_on_picks_copy_without_16bit() {
     run report
     check "report formats" has "formats S24_3LE"
 }
+# The SMSL SU-1's playback list from issue #3: 32-bit and DSD only
+test_formats_su1_dsd() {
+    feeds_c2
+    usb_dac
+    awk '/^Playback:/ { print; print "  Status: Stop"; print "  Interface 1"; print "    Altset 1"; print "    Format: S32_LE"; print "    Channels: 2"; print "    Rates: 44100, 48000, 96000"; print "  Interface 1"; print "    Altset 3"; print "    Format: SPECIAL DSD_U32_BE"; print "    Channels: 2"; print "    Rates: 44100, 48000"; skip = 1; next } /^Capture:/ { skip = 0 } !skip' "$UA_ROOT/proc/asound/card2/stream0" > "$T/s0" && cp "$T/s0" "$UA_ROOT/proc/asound/card2/stream0"
+    json
+    check "formats without SPECIAL" is "$(field device.formats)" '"S32_LE DSD_U32_BE"'
+    check "not 16-bit" is "$(field device.sixteenBit)" false
+}
 test_on_lg_chosen_without_16bit() {
     feeds_c2
     dac_no16 S32_LE
@@ -1462,7 +1471,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     update_newer update_same update_lang update_bad_signature update_wrong_url update_install update_install_fails update_check_edited changes \
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
-    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
+    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_find_feed_silent copy_volume copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done
