@@ -6,7 +6,9 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 
 ### Added
 
-- **Solo USB.**  Altavoces + USB sin los altavoces: mientras el dispositivo USB está conectado, la Salida de sonido pasa a Óptica (o a HDMI(ARC) si se usa la óptica), así que los altavoces del televisor se callan y solo suena el dispositivo USB.  La salida anterior vuelve, nunca fuerte, al desconectar el dispositivo, al desactivar Solo USB o al apagar el sonido USB.  Un interruptor en la pestaña Sonido, o `set usbonly on`.
+- **Solo USB.**  Altavoces + USB sin los altavoces: mientras el dispositivo USB está conectado, el volumen del televisor baja a 0, así que sus altavoces o la barra de sonido se callan, y el dispositivo USB sigue sonando a su nivel (la copia se toma antes del volumen del televisor).  El volumen vuelve al desconectar el dispositivo, al desactivar Solo USB o al apagar el sonido USB.  Un interruptor en la pestaña Sonido, o `set usbonly on`.
+- **El copiador en el televisor.**  Compilado con tiempo de 32 bits, como los programas del propio televisor: el tiempo de 64 bits que usan por defecto los compiladores nuevos cambia el tamaño de las llamadas de sonido, y los kernels de LG las rechazan, así que 1.1.x volvía a `alsaloop`.  Además pregunta qué formatos acepta un dispositivo antes de probar ninguno, y arranca la fuente él mismo.
+- **Corregido:** el volumen propio del copiador se quedaba en silencio con un dispositivo que tiene control de volumen propio.  El silencio usado al devolver el sonido usaba un campo equivocado de `master/muteVolume`.
 
 ## [1.1.1] - 2026-12-14
 

@@ -62,8 +62,8 @@
 #                     0-12, balance -100-100, night on|off.  And: follow
 #                     on|off (the TV's volume), followstep 1-6 (dB a step),
 #                     volcap 5-100, safevol 0-100 (the TV's volume when the
-#                     sound comes back from USB), usbonly on|off (the TV's
-#                     own speakers quiet while the USB device plays), dither
+#                     sound comes back from USB), usbonly on|off (the TV
+#                     at volume 0 while the USB device plays), dither
 #                     on|off, format
 #                     S16_LE|S32_LE, engine auto|uacopy|alsaloop|pipe,
 #                     device 0-9, feed auto|CARD,DEVICE
@@ -436,7 +436,7 @@ is_usb() { case "$1" in *usb*) return 0 ;; esac; return 1; }
 # than safevol (10 by default), then unmute if it wasn't muted before.
 tv_mute() {
     _mt=$1
-    _ma=$(luna -n 1 luna://com.webos.service.audio/master/muteVolume "{\"muteFlag\":$_mt}" 2>/dev/null)
+    _ma=$(luna -n 1 luna://com.webos.service.audio/master/muteVolume "{\"mute\":$_mt}" 2>/dev/null)
     ok_answer "$_ma" && return 0
     _ma=$(luna -n 1 luna://com.webos.audio/setMuted "{\"muted\":$_mt}" 2>/dev/null)
     ok_answer "$_ma"
@@ -1050,37 +1050,44 @@ copy_alsa() {
 }
 
 # USB only: speakers + USB without the speakers.  While the USB device is
-# plugged in, Sound Out moves to an output with nothing on it (Optical, or
-# HDMI(ARC) when Optical was the one in use), so the TV's own speakers go
-# quiet and the copy still has the TV's sound to read.  The output it was on
-# is kept in usbonly-prev and comes back, never loud, when the device is
-# unplugged, USB only is turned off, or USB sound is.
+# plugged in, the TV's volume goes to 0: the copy is taken before the TV's
+# volume (checked on an LG C2), so the USB device keeps playing and the TV's
+# speakers or soundbar go quiet.  Muting would do the same, but LG keeps the
+# mute icon on screen the whole time.  Sound Out never changes, which also
+# keeps a soundbar on HDMI(ARC) from taking it back.  usbonly-prev keeps the
+# TV's volume from before; it comes back (only if the TV is still at 0) when
+# the device is unplugged, USB only is turned off, or USB sound is.  Volume
+# up on the remote brings the speakers back.
 UO_PREV="$DATA/usbonly-prev"
-USBONLY_OUTS="external_optical external_arc"
 usbonly_engage() {
     [ "$(c_usbonly)" = on ] || return 0
     [ -f "$UO_PREV" ] && return 0
-    _uc=$(sound_get)
-    [ -n "$_uc" ] || return 0
-    is_usb "$_uc" && return 0
-    for _uo in $USBONLY_OUTS; do
-        [ "$_uo" = "$_uc" ] && continue
-        if sound_set "$_uo"; then
-            write_file "$UO_PREV" "$_uc"
-            log_change usbonly-on "$_uc -> $_uo"
-            return 0
-        fi
-    done
-    log_change usbonly-failed "no silent output took over from $_uc"
-    return 1
+    tv_volume
+    [ -n "$TVVOL" ] || { log_change usbonly-failed "the TV's volume couldn't be read"; return 1; }
+    write_file "$UO_PREV" "$TVVOL"
+    [ "$TVVOL" -eq 0 ] && return 0
+    tv_set_volume 0 || { rm -f "$UO_PREV"; log_change usbonly-failed "the TV's volume couldn't be set"; return 1; }
+    log_change usbonly-on "TV volume $TVVOL to 0"
+    return 0
 }
 usbonly_release() {
     [ -f "$UO_PREV" ] || return 0
     _up=$(cat "$UO_PREV" 2>/dev/null)
     rm -f "$UO_PREV"
-    [ -n "$_up" ] || return 0
-    if sound_handback "$_up"; then log_change usbonly-off "back to $_up"
-    else log_change usbonly-failed "couldn't put $_up back"; return 1; fi
+    case "$_up" in ''|0|*[!0-9]*) return 0 ;; esac
+    # Changed on the remote since: that's the volume wanted now
+    tv_volume
+    [ "${TVVOL:-}" = 0 ] || return 0
+    if tv_set_volume "$_up"; then log_change usbonly-off "TV volume back to $_up"
+    else log_change usbonly-failed "the TV's volume couldn't be put back"; return 1; fi
+}
+# usbonly_tvvol VOL: the TV volume the USB device follows.  While USB only
+# holds the TV at 0, that's the volume from before
+usbonly_tvvol() {
+    if [ "$1" = 0 ] && [ -f "$UO_PREV" ]; then
+        _uv=$(cat "$UO_PREV" 2>/dev/null)
+        case "$_uv" in ''|*[!0-9]*) echo "$1" ;; *) echo "$_uv" ;; esac
+    else echo "$1"; fi
 }
 
 # The copier's own settings ($RUN/uacopy.conf), written from copy.conf, and
@@ -1143,6 +1150,7 @@ follow_start() {
         while read -r _fl; do
             tv_parse "$_fl"
             [ -n "$TVVOL" ] || continue
+            TVVOL=$(usbonly_tvvol "$TVVOL")
             if [ -z "$_f0" ]; then
                 _f0=$TVVOL
                 _fa=$(vol_db "$1")
@@ -1180,7 +1188,9 @@ copy_engine() {
     rm -f "$UA_PIDF"
     [ "$_en" = uacopy ] || copy_alsa "$1" "$2" "$_soft"
     if [ "$_en" = uacopy ]; then
-        uacopy_conf "$2" mute
+        # The copier's own volume: it fades in from mute where it does the
+        # volume; with the device's own control it stays at full
+        if [ -n "$_soft" ]; then uacopy_conf "$2" mute; else uacopy_conf "$2" 0; fi
     elif [ -n "$_soft" ]; then
         # Opening it once makes its control, at full volume: then it goes to 0
         ALSA_CONFIG_PATH=$COPY_ALSA "$APLAY" -q -D ua_play -t raw -f S16_LE -r 48000 -c 2 -d 1 /dev/zero > /dev/null 2>&1
@@ -1491,7 +1501,7 @@ cmd_set() {
     log_change "set-$_sn" "${_sv:-auto}"
     if [ "$_sn" = usbonly ]; then
         if [ "$_sv" = off ]; then usbonly_release
-        elif copying && usb_card; then usbonly_engage || say "Sound Out couldn't move to a silent output, so the TV's speakers stay on."; fi
+        elif copying && usb_card; then usbonly_engage || say "The TV's volume couldn't be set to 0, so its speakers stay on."; fi
         return 0
     fi
     # The copier takes sound settings live; anything else restarts the copy

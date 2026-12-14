@@ -26,5 +26,8 @@ fi
 CC=${CC:-arm-linux-gnueabihf-gcc}
 command -v "$CC" > /dev/null || { echo "Needs $CC (gcc-arm-linux-gnueabihf)" >&2; exit 1; }
 # shellcheck disable=SC2086
-"$CC" $FLAGS -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -static -Wl,--build-id=none -s -o bin/uacopy-armv7 $SRC -lm
+# 32-bit time, as the TV's own programs: Ubuntu 24.04's compiler defaults to
+# 64-bit time on 32-bit ARM, which changes the sound ioctls' sizes, and
+# kernels before 5.6 (LG's 5.4, say) refuse those (SYNC_PTR, STATUS)
+"$CC" $FLAGS -U_TIME_BITS -D_TIME_BITS=32 -U_FILE_OFFSET_BITS -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -static -Wl,--build-id=none -s -o bin/uacopy-armv7 $SRC -lm
 echo "Built copier/bin/uacopy-armv7 ($("$CC" -dumpversion), sha256 $(sha256sum bin/uacopy-armv7 | cut -d ' ' -f 1))"

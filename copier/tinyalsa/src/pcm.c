@@ -313,6 +313,9 @@ struct pcm {
     struct snd_pcm_mmap_status *mmap_status;
     struct snd_pcm_mmap_control *mmap_control;
     struct snd_pcm_sync_ptr *sync_ptr;
+    /* USB Audio: SYNC_PTR isn't there (a 32-bit program on some 64-bit
+     * kernels), so the state comes from SNDRV_PCM_IOCTL_STATUS instead */
+    int sync_ptr_by_status;
     void *mmap_buffer;
     unsigned int noirq_frames_per_msec;
     /** The delay of the PCM, in terms of frames */
@@ -643,9 +646,28 @@ static int pcm_sync_ptr(struct pcm *pcm, int flags)
         }
     } else {
         pcm->sync_ptr->flags = flags;
-        if (pcm->ops->ioctl(pcm->data, SNDRV_PCM_IOCTL_SYNC_PTR,
-                            pcm->sync_ptr) < 0) {
-            return oops(pcm, errno, "failed to sync mmap ptr");
+        if (!pcm->sync_ptr_by_status &&
+            pcm->ops->ioctl(pcm->data, SNDRV_PCM_IOCTL_SYNC_PTR, pcm->sync_ptr) < 0) {
+            if (errno != ENOTTY && errno != EINVAL)
+                return oops(pcm, errno, "failed to sync mmap ptr");
+            pcm->sync_ptr_by_status = 1;
+        }
+        if (pcm->sync_ptr_by_status) {
+            /* USB Audio: the same state from ioctls a 32-bit program has
+             * everywhere (alsa-lib does this too).  Only the read/write
+             * transfers are used without SYNC_PTR, so appl_ptr is never
+             * written back. */
+            struct snd_pcm_status st;
+            if ((flags & SNDRV_PCM_SYNC_PTR_HWSYNC) &&
+                pcm->ops->ioctl(pcm->data, SNDRV_PCM_IOCTL_HWSYNC) == -1)
+                return oops(pcm, errno, "failed to sync hardware pointer");
+            memset(&st, 0, sizeof(st));
+            if (pcm->ops->ioctl(pcm->data, SNDRV_PCM_IOCTL_STATUS, &st) == -1)
+                return oops(pcm, errno, "failed to read the stream status");
+            pcm->sync_ptr->s.status.state = st.state;
+            pcm->sync_ptr->s.status.hw_ptr = st.hw_ptr;
+            pcm->sync_ptr->s.status.tstamp = st.tstamp;
+            pcm->sync_ptr->c.control.appl_ptr = st.appl_ptr;
         }
     }
 

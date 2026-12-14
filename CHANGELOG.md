@@ -6,7 +6,9 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 ### Added
 
-- **USB only.**  Speakers + USB without the speakers: while the USB device is plugged in, Sound Out moves to Optical (or HDMI(ARC) when Optical is in use), so the TV's own speakers go quiet and only the USB device plays.  The output from before comes back, never loud, when the device is unplugged, USB only is turned off, or USB sound is.  A toggle on the Sound tab, or `set usbonly on`.
+- **USB only.**  Speakers + USB without the speakers: while the USB device is plugged in, the TV's volume goes to 0, so its speakers or soundbar go quiet, and the USB device keeps playing at its own level (the copy is taken before the TV's volume).  The volume comes back when the device is unplugged, USB only is turned off, or USB sound is.  A toggle on the Sound tab, or `set usbonly on`.
+- **The copier on the TV.**  Built with 32-bit time, as the TV's own programs are: the 64-bit time that newer compilers default to changes the sound calls' sizes, and LG's kernels refuse those, so 1.1.x fell back to `alsaloop`.  It also asks a device which formats it takes before trying any, and starts the feed itself.
+- **Fixed:** the copier's own volume stayed muted on a device with its own volume control.  The mute used when handing the sound back used the wrong field for `master/muteVolume`.
 
 ## [1.1.1] - 2026-12-14
 

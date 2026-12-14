@@ -347,7 +347,7 @@ test_off_safe_volume() {
     run off
     check "exit 0" is "$RC" 0
     check "volume lowered" is "$(cat "$UA_ROOT/.tv-volume")" 10
-    _m=$(grep -n 'muteFlag":true' "$UA_ROOT/.luna.log" | awk -F: 'NR == 1 { print $1 }')
+    _m=$(grep -n 'mute":true' "$UA_ROOT/.luna.log" | awk -F: 'NR == 1 { print $1 }')
     _s=$(grep -n setSystemSettings "$UA_ROOT/.luna.log" | awk -F: 'NR == 1 { print $1 }')
     check "muted before switching" test "${_m:-99}" -lt "${_s:-0}"
     check "unmuted after" test ! -e "$UA_ROOT/.tv-muted"
@@ -1401,64 +1401,72 @@ test_copy_measure() {
     run measure
     check "no copier" has "no copier"
 }
-test_usbonly_engages_and_releases() {
+test_usbonly_quiets_and_restores() {
     old_tv
     with_copier
-    echo tv_speaker > "$UA_ROOT/.sound"
+    echo external_arc > "$UA_ROOT/.sound"
+    echo 12 > "$UA_ROOT/.tv-volume"
     run on
     run set usbonly on
     check "set ok" is "$RC" 0
-    check "nothing moves without a device" is "$(cat "$UA_ROOT/.sound")" tv_speaker
+    check "untouched without a device" is "$(cat "$UA_ROOT/.tv-volume")" 12
     usb_dac
-    echo 40 > "$UA_ROOT/.tv-volume"
     FAKE_COPY_SECS=3 copy_run_once
-    check "Sound Out to optical" is "$(cat "$UA_ROOT/.sound")" external_optical
-    check "remembers the speakers" grep -qx tv_speaker "$(DATA)/usbonly-prev"
+    check "TV at 0" is "$(cat "$UA_ROOT/.tv-volume")" 0
+    check "not muted" test ! -e "$UA_ROOT/.tv-muted"
+    check "Sound Out unchanged" is "$(cat "$UA_ROOT/.sound")" external_arc
     json
     check "json usbOnly" is "$(field copy.usbOnly)" true
     check "json active" is "$(field copy.usbOnlyActive)" true
-    # Unplugged: the speakers come back, and not loud
     rm -rf "$UA_ROOT/proc/asound/card2"
     copy_run_once
-    check "speakers back" is "$(cat "$UA_ROOT/.sound")" tv_speaker
-    check "not loud" is "$(cat "$UA_ROOT/.tv-volume")" 10
+    check "volume back when unplugged" is "$(cat "$UA_ROOT/.tv-volume")" 12
     check "nothing remembered" test ! -f "$(DATA)/usbonly-prev"
 }
-test_usbonly_avoids_the_output_in_use() {
+test_usbonly_keeps_a_new_volume() {
     old_tv
     with_copier
-    echo external_optical > "$UA_ROOT/.sound"
+    echo 12 > "$UA_ROOT/.tv-volume"
     run on
     run set usbonly on
     usb_dac
     FAKE_COPY_SECS=3 copy_run_once
-    check "ARC, since optical was in use" is "$(cat "$UA_ROOT/.sound")" external_arc
+    echo 4 > "$UA_ROOT/.tv-volume"
+    run set usbonly off
+    check "the volume set since stays" is "$(cat "$UA_ROOT/.tv-volume")" 4
 }
 test_usbonly_off_and_uninstall() {
     old_tv
     with_copier
-    echo external_arc > "$UA_ROOT/.sound"
+    echo 12 > "$UA_ROOT/.tv-volume"
     run on
     run set usbonly on
     usb_dac
     FAKE_COPY_SECS=3 copy_run_once
-    check "engaged" is "$(cat "$UA_ROOT/.sound")" external_optical
+    check "at 0" is "$(cat "$UA_ROOT/.tv-volume")" 0
     run set usbonly off
-    check "soundbar back" is "$(cat "$UA_ROOT/.sound")" external_arc
+    check "back" is "$(cat "$UA_ROOT/.tv-volume")" 12
     run set usbonly on
-    check "on again while plugged" is "$(cat "$UA_ROOT/.sound")" external_optical
+    check "at 0 again while plugged" is "$(cat "$UA_ROOT/.tv-volume")" 0
     run off
-    check "off puts it back" is "$(cat "$UA_ROOT/.sound")" external_arc
+    check "off puts it back" is "$(cat "$UA_ROOT/.tv-volume")" 12
 }
-test_usbonly_cant_switch() {
+test_usbonly_follow_keeps_level() {
     old_tv
     with_copier
-    echo tv_speaker > "$UA_ROOT/.sound"
+    echo 12 > "$UA_ROOT/.tv-volume"
     run on
     usb_dac
-    FAKE_SOUND_FAIL=1 run set usbonly on
-    check "says so" has "speakers stay on"
-    check "nothing remembered" test ! -f "$(DATA)/usbonly-prev"
+    run volume 30
+    run set follow on
+    run set usbonly on
+    : > "$UA_ROOT/.audio.log"
+    printf '{"volumeStatus":{"volume":0,"muteStatus":false}}\n{"volumeStatus":{"volume":13,"muteStatus":false}}\n' > "$UA_ROOT/.tv-volume-events"
+    FAKE_COPY_SECS=6 copy_run_once
+    # the copier starts the device at 0 and ramps up: only the last one counts
+    check "USB device not dropped" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q 'dB'"
+    check "followed from 12 to 13" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q -- '-29.5dB'"
+    check "not pulled down by the 0" eval "! audio_log | grep -q 'sset PCM -- -[4-9][0-9]'"
 }
 test_copy_heals() {
     old_tv
@@ -1531,7 +1539,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
     copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
-    copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_find_feed_silent copy_volume copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_engages_and_releases usbonly_avoids_the_output_in_use usbonly_off_and_uninstall usbonly_cant_switch copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
+    copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_find_feed_silent copy_volume copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done
 

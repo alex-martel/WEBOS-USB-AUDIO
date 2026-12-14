@@ -199,7 +199,7 @@ From `python3 copier/measure.py`, which CI runs on every change, both on a compu
 On the **Sound** tab:
 
 - **USB volume.**  Set with ◀ ▶ and kept for each USB device, starting at 30%.  On a device with its own volume control, USB Audio sets that.  On one without (many DACs and some headsets), the copier's own volume does it.
-- **USB only.**  For the USB device alone: while it's plugged in, Sound Out moves to Optical (HDMI(ARC) if Optical is the one in use), so the TV's speakers go quiet and the copy carries on.  The output from before comes back, never loud, when the device is unplugged or USB only is turned off.  Anything plugged into that optical port would play too.
+- **USB only.**  For the USB device alone: while it's plugged in, the TV's volume goes to 0, so its speakers or soundbar go quiet.  The copy is taken before the TV's volume, so the USB device keeps playing at its own level.  The TV's volume comes back when the device is unplugged or USB only is turned off, and volume up on the remote brings the speakers back any time.  (Not mute: LG keeps the mute icon on screen.)  Sound Out doesn't change, so a soundbar on HDMI(ARC) stays as it is.
 - **Follow the TV volume.**  On: the remote's volume buttons move the USB volume too, from where it was set, and mute mutes it.  Each step of the TV's volume is 2 dB by default (**Follow step** on the Tune tab, 1 to 6 dB), never above the volume limit.
 - **Audio delay.**  Set with ◀ ▶ and kept for each USB device, since a USB headset and a USB DAC lag differently.  If the copy keeps breaking up, USB Audio adds 40 ms by itself (up to 400 ms), restarts it, and the app says so.
 

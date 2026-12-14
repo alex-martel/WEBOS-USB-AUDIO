@@ -658,10 +658,18 @@ static struct pcm *open_dev(unsigned card, unsigned dev, unsigned flags, const i
                             const unsigned *rates, int nr, unsigned period_ms, unsigned buffer_ms,
                             unsigned start_ms, int *fmt_out, unsigned *rate_out)
 {
+    /* Ask the device what it takes first: some of LG's drivers log a kernel
+     * warning when hw_params fails, so formats and rates it doesn't take
+     * are never tried */
+    struct pcm_params *pp = pcm_params_get(card, dev, flags);
+    unsigned rmin = pp ? pcm_params_get_min(pp, PCM_PARAM_RATE) : 0;
+    unsigned rmax = pp ? pcm_params_get_max(pp, PCM_PARAM_RATE) : 0;
     for (int r = 0; r < nr; r++) {
+        if (pp && rmax && (rates[r] < rmin || rates[r] > rmax)) continue;
         for (int f = 0; f < nf; f++) {
             struct pcm_config cfg;
             struct pcm *p;
+            if (pp && !pcm_params_format_test(pp, to_pcm(fmts[f]))) continue;
             memset(&cfg, 0, sizeof cfg);
             cfg.channels = CH;
             cfg.rate = rates[r];
@@ -673,13 +681,21 @@ static struct pcm *open_dev(unsigned card, unsigned dev, unsigned flags, const i
             else cfg.start_threshold = rates[r] * start_ms / 1000;
             p = pcm_open(card, dev, flags, &cfg);
             if (p && pcm_is_ready(p)) {
-                *fmt_out = fmts[f];
-                *rate_out = rates[r];
-                return p;
+                /* Prepared, and a capture started, here: the stream state
+                 * a 32-bit program reads on a 64-bit kernel can't be
+                 * trusted to start it later */
+                if (pcm_prepare(p) == 0 && (!(flags & PCM_IN) || pcm_start(p) == 0)) {
+                    if (pp) pcm_params_free(pp);
+                    *fmt_out = fmts[f];
+                    *rate_out = rates[r];
+                    return p;
+                }
+                fprintf(stderr, "uacopy: hw:%u,%u won't start: %s\n", card, dev, pcm_get_error(p));
             }
             if (p) pcm_close(p);
         }
     }
+    if (pp) pcm_params_free(pp);
     return NULL;
 }
 
@@ -722,13 +738,14 @@ static int run_measure(unsigned card, unsigned dev, double secs)
     uint8_t *raw;
     double *x;
     if (!p) { fprintf(stderr, "uacopy: can't open hw:%u,%u\n", card, dev); return 2; }
+    fprintf(stderr, "uacopy: opened %s, period %u, buffer %u\n", fmt_name(fmt), pcm_get_buffer_size(p) / 20, pcm_get_buffer_size(p));
     period = rate / 100;
     raw = malloc(period * fmt_bytes(fmt) * CH);
     x = malloc(sizeof(double) * period * CH);
     t0 = now_s();
     while (now_s() - t0 < secs) {
         frames = pcm_readi(p, raw, period);
-        if (frames <= 0) break;
+        if (frames <= 0) { fprintf(stderr, "uacopy: read %d: %s\n", frames, pcm_get_error(p)); break; }
         to_double(raw, fmt, x, frames * CH);
         for (int i = 0; i < frames * CH; i++) {
             double a = fabs(x[i]);
@@ -835,7 +852,12 @@ static int run_devices(unsigned icard, unsigned idev, unsigned ocard, unsigned o
             chain_apply(&k, &s);
         }
         iframes = pcm_readi(pin, iraw, iper);
-        if (iframes < 0) { usleep(2000); continue; }
+        if (iframes <= 0) {
+            static int said;
+            if (!said++) fprintf(stderr, "uacopy: read %d: %s\n", iframes, pcm_get_error(pin));
+            usleep(2000);
+            continue;
+        }
         frames_in_now += iframes;
         in_count += iframes;
         to_double(iraw, ifmt, x, iframes * CH);
@@ -856,11 +878,20 @@ static int run_devices(unsigned icard, unsigned idev, unsigned ocard, unsigned o
         /* the clocks: keep the USB device's queue at its target, by moving
          * the ratio a few parts per million */
         {
+            /* The target is the queue as it settles in the first second:
+             * a USB device reports a little more than what was written
+             * (its own packets in flight), which mustn't be drained */
+            static double target = -1, settle = 0, t_first = 0;
+            static int nset;
             long d = pcm_get_delay(pout);
-            double target = orate * hw_target_ms / 1000.0;
+            if (target < 0) {
+                if (t_first == 0) t_first = now_s();
+                if (d >= 0) { settle += d; nset++; }
+                if (now_s() - t_first > 1.0 && nset) target = settle / nset;
+            }
             double tc = now_s(), dt = tc - t_ctl;
             t_ctl = tc;
-            if (d >= 0) {
+            if (d >= 0 && target >= 0) {
                 /* milliseconds too much queued, smoothed over half a second;
                  * 20 ppm per ms now, plus 2 ppm per ms for every second it
                  * lasts, so a steady drift ends up with no offset at all */
