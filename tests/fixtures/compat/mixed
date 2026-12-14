@@ -1,0 +1,16 @@
+Playback:
+  Interface 1
+    Altset 1
+    Format: S16_LE
+    Channels: 2
+    Rates: 44100
+  Interface 1
+    Altset 2
+    Format: S16_LE
+    Channels: 1
+    Rates: 48000
+  Interface 1
+    Altset 3
+    Format: S32_LE
+    Channels: 2
+    Rates: 48000
