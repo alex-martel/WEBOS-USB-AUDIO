@@ -1,0 +1,22 @@
+# Only the toolchain goes into this image.  Use an empty build context.
+FROM docker.io/library/buildpack-deps@sha256:47829a8a72a39ce95fd43d0676572a3e6b7488caa2d6cadae9fe90b0ff77e755
+RUN set -eu; \
+    dpkg --add-architecture armel; \
+    printf '%s\n' 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261201T000000Z/ bookworm main' > /tmp/snapshot.list; \
+    printf '%s\n' 'Dir::Etc::SourceList "/tmp/snapshot.list";' 'Dir::Etc::SourceParts "-";' > /etc/apt/apt.conf.d/99snapshot; \
+    apt-get -o APT::Update::Error-Mode=any update; \
+    apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi qemu-user; \
+    cd /tmp; \
+    apt-get download libasound2-dev:armel; \
+    dpkg-deb -x libasound2-dev_*_armel.deb /opt/alsa; \
+    dpkg-deb -f libasound2-dev_*_armel.deb Version; \
+    arm-linux-gnueabi-gcc --version
+# Match the public ARM headers.  Only the test executable links to libasound.
+RUN set -eu; \
+    cd /tmp; \
+    apt-get download libasound2:armel; \
+    test "$(dpkg-deb -f libasound2_*_armel.deb Version)" = "$(dpkg-deb -f libasound2-dev_*_armel.deb Version)"; \
+    dpkg-deb -x libasound2_*_armel.deb /opt/alsa
+ENV LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1704067200
+WORKDIR /tmp
+USER 65534:65534
