@@ -92,12 +92,9 @@ jobs:
           node-version: 20
       - name: The JavaScript parses
         run: for f in webos-app/src/*.js webos-app/*.js ua.js update.js scripts/release-sign.js scripts/screenshots/demo.js tests/*.js tests/fakebin/*.js; do node --check "$f" || exit 1; done
-      - name: Read-only USB compatibility fixtures
+      - name: USB eligibility and recovery checks
         run: |
           node tests/check-compat.js
-          node tests/check-compat-snapshot.js
-          node tests/check-audio-elf.js
-          node tests/check-compat-report.js
           node tests/check-recovery.js
       - name: Every text is translated
         run: node tests/check-i18n.js

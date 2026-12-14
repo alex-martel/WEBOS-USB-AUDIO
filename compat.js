@@ -147,5 +147,3 @@ module.exports = function detect(snapshot) {
         redirected: null
     };
 };
-
-module.exports.usbCards = usbCards;
