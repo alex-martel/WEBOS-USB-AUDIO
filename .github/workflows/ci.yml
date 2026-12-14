@@ -30,7 +30,7 @@ jobs:
           busybox sh -n usb-audio.sh
 
   copier:
-    name: Copier (build, same bytes, measurements)
+    name: Copier (build, measurements)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -40,14 +40,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq gcc-arm-linux-gnueabihf qemu-user python3-numpy
-      - name: The committed binary is this source, byte for byte
+      - name: Build from the source
         run: |
-          cp copier/bin/uacopy-armv7 /tmp/committed
           sh copier/build.sh
-          cmp copier/bin/uacopy-armv7 /tmp/committed
+          sh copier/build.sh native
       - name: Measurements, native and on ARM (qemu)
         run: |
-          sh copier/build.sh native
           python3 copier/measure.py copier/bin/uacopy
           python3 copier/measure.py copier/bin/uacopy-armv7 --qemu
 

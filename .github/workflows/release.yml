@@ -26,7 +26,14 @@ jobs:
       - name: Install shells
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq busybox dash
+          sudo apt-get install -y -qq busybox dash gcc-arm-linux-gnueabihf qemu-user python3-numpy
+      # The copier in the app is built here, from its source, and measured
+      - name: Build and measure the copier
+        run: |
+          sh copier/build.sh
+          sh copier/build.sh native
+          python3 copier/measure.py copier/bin/uacopy
+          python3 copier/measure.py copier/bin/uacopy-armv7 --qemu
       - name: Test before releasing
         run: |
           shellcheck -s sh usb-audio.sh

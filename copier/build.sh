@@ -8,8 +8,9 @@
 # The TV's is 32-bit ARM (armv7, hard float), which every webOS TV runs, even
 # on a 64-bit kernel, and static, so it needs nothing on the TV.  It needs
 # arm-linux-gnueabihf-gcc (Debian and Ubuntu: gcc-arm-linux-gnueabihf).
-# The same compiler version gives the same file, byte for byte: CI checks the
-# committed copier/bin/uacopy-armv7 against its source that way.
+# A release builds it here from the source (the release workflow), so the
+# copier in a release is always this source; the committed one is for local
+# app builds.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC="uacopy.c tinyalsa/src/pcm.c tinyalsa/src/pcm_hw.c tinyalsa/src/limits.c tinyalsa/src/compat.c"
