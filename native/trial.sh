@@ -29,6 +29,25 @@ blocked() {
 
 prop() { systemctl show "$unit" -p "$1" --value; }
 
+# Only the supervised trial may acknowledge the observed audiod dependency.
+# Require named properties because --value hides missing data.
+check_restart_scope() {
+    scope=$unit
+    if [ "$allow_audiod" = yes ]; then scope="$unit audiod.service"; fi
+    for service in $scope; do
+        for relation in RequiredBy BoundBy ConsistsOf PropagatesStopTo; do
+            links=$(systemctl show "$service" --all -p "$relation") ||
+                blocked "Cannot inspect $service $relation."
+            expected="$relation="
+            if [ "$service" = "$unit" ] && [ "$relation" = RequiredBy ] && [ "$allow_audiod" = yes ]; then
+                expected=RequiredBy=audiod.service
+            fi
+            [ "$links" = "$expected" ] ||
+                blocked "Unexpected restart scope for $service. $relation returned ${links:-no data}."
+        done
+    done
+}
+
 stock_unit() {
     paths=$(prop DropInPaths) || return 1
     [ -z "$paths" ] && [ "$(prop NeedDaemonReload)" = no ] &&
@@ -66,6 +85,7 @@ inventory() {
 
 # Compare a host-reviewed set of hashes. Never learn a baseline on the TV.
 preflight() {
+    check_restart_scope
     [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] ||
         blocked 'The trial library is missing, linked or not executable.'
     [ ! -e request ] || blocked 'An earlier request still exists.'
@@ -142,7 +162,9 @@ select_endpoint() {
 }
 
 disarm() {
-    if [ -d ticket ]; then rmdir ticket || return 1; fi
+    # The launcher can consume the ticket between the test and rmdir.
+    if [ -d ticket ]; then rmdir ticket 2>/dev/null || :; fi
+    [ ! -e ticket ] && [ ! -L ticket ] || return 1
     if [ -e "$conf" ] || [ -L "$conf" ]; then
         [ ! -L "$conf" ] && [ "$conf" -ef override ] || return 1
         rm "$conf" || return 1
@@ -181,6 +203,31 @@ finish() {
     exit "$result"
 }
 
+# A paired restart loses USB recognition on the C3. Let LG open the new
+# connection unmodified, then authorize only a subsequent open of that card.
+confirm_reconnect() {
+    echo 'Routing disabled.  Reconnect the headset with playback paused, then type check.  Enter ends the trial.'
+    read -r reply
+    [ "$reply" = check ] || exit 0
+    fresh=$(select_endpoint)
+    read -r _ old_id old_inode _ <<EOF
+$decision
+EOF
+    read -r card id inode _ <<EOF
+$fresh
+EOF
+    [ "$id" = "$old_id" ] && [ "$inode" != "$old_inode" ] ||
+        blocked 'Expected a new connection with the original ALSA ID.'
+    echo "Card $card, ID $id, inode $inode.  Type allow $id to convert on the next open.  Enter cancels."
+    read -r reply
+    [ "$reply" = "allow $id" ] || exit 0
+    running "$stock:$hook" 1 || blocked 'Trial process changed.'
+    current=$(select_endpoint)
+    [ "$fresh" = "$current" ] || blocked 'Connection changed during confirmation.'
+    printf '%s\n' "$fresh" > "$base/selection"
+    echo 'Keep playback paused.  Switch to eARC and back to USB without unplugging.'
+}
+
 start() {
     echo 'Checking stock service and reviewed files before activation.'
     preflight
@@ -204,19 +251,37 @@ UNIT
     ln override "$conf"
     systemctl daemon-reload
     [ "$(prop DropInPaths)" = "$conf" ]
+    check_restart_scope
     [ "$(prop MainPID)" = "$pid" ]
     current=$(select_endpoint)
     [ "$current" = "$decision" ]
-    printf '%s\n' "$decision" > "$base/selection"
+    if [ "$allow_audiod" = no ]; then
+        printf '%s\n' "$decision" > "$base/selection"
+    fi
     : > attempted
     mkdir ticket
     systemctl restart "$unit"
-    disarm
+    # Type=simple can return before the shell has claimed its ticket.
     sleep 1
+    disarm
     running "$stock:$hook" 1
+    if [ "$allow_audiod" = yes ]; then
+        systemctl is-active --quiet audiod.service
+        confirm_reconnect
+    fi
     echo 'Trial mapped. Press Enter to restore stock audio.'
     read -r _
 }
+
+allow_audiod=no
+case "${1:-}:${2:-}" in
+    check:--allow-audiod-restart|start:--allow-audiod-restart)
+        allow_audiod=yes
+        echo 'Both audio services may restart twice.  Pause playback and expect Sound Out to change.' >&2 ;;
+    *:) ;;
+    *) blocked 'Unknown trial option.' ;;
+esac
+[ "$#" -le 2 ] || blocked 'Too many arguments.'
 
 # Manual entry point
 case ${1:-} in

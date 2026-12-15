@@ -1053,14 +1053,37 @@ stock_unit
 if extra=' --unexpected' stock_unit; then exit 1; fi
 running() { [ "$(cat "$base/state")" = "$2" ]; }
 sleep() { :; }
+rmdir() {
+    # Simulate the launcher winning the race immediately before removal.
+    if [ "$1" = ticket ] && [ "$scenario" = paired ]; then
+        command rmdir ticket || return 1
+    fi
+    command rmdir "$@"
+}
 systemctl() {
     case $1 in
-        daemon-reload) return 0 ;;
+        show)
+            case "$scenario:$2:$5" in
+                dependent:audiooutputd.service:RequiredBy|extra:audiooutputd.service:RequiredBy|paired*:audiooutputd.service:RequiredBy) echo 'RequiredBy=audiod.service' ;;
+                extra:audiod.service:RequiredBy) echo 'RequiredBy=other.service' ;;
+                unknown:*:BoundBy) return 0 ;;
+                *) echo "$5=" ;;
+            esac ;;
+        daemon-reload|is-active) return 0 ;;
         restart)
             echo restart >> "$base/log"
             if [ -e "$conf" ]; then
                 grep -Fq "unset PWD SHLVL; exec $exe" "$conf" || return 1
-                [ -d ticket ] && [ -f "$base/selection" ] || return 1
+                [ -d ticket ] || return 1
+                if [ "$allow_audiod" = yes ]; then
+                    [ ! -e "$base/selection" ] || return 1
+                    if [ "$scenario" != paired_stale ]; then
+                        mv "$asound/card2" "$base/old-$scenario"
+                        cp -R "$base/old-$scenario" "$asound/card2"
+                    fi
+                else
+                    [ -f "$base/selection" ] || return 1
+                fi
                 echo 1 > "$base/state"
                 [ "$scenario" != failed ]
             else
@@ -1070,14 +1093,18 @@ systemctl() {
         *) return 1 ;;
     esac
 }
-scenario=$1
-preflight() { [ "$scenario" != blocked ]; }
+preflight() { check_restart_scope; [ "$scenario" != blocked ]; }
 if [ "$scenario" = retry ]; then cd request; restore; exit; fi
 start
 TEST
     _card="$UA_ROOT/proc/asound/card2"
     echo Device > "$_card/id"
-    _trial() { (cd "$T" && $SH ./test.sh "$1" < ./enter) > "$T/result" 2>&1; }
+    _trial() {
+        (cd "$T" || exit 1
+         export scenario="$1"
+         shift
+         $SH ./test.sh start "$@" < ./enter) > "$T/result" 2>&1
+    }
     echo > "$T/enter"
     echo 0 > "$T/state"
     _open() {
@@ -1092,6 +1119,12 @@ TEST
     check "endpoint reason" grep -Fq 'Expected an OPEN endpoint' "$T/result"
     _open
     if _trial blocked; then check "preflight refused" false; fi
+    if _trial dependent; then check "dependent restart refused" false; fi
+    check "C3 dependent identified" grep -Fq 'RequiredBy=audiod.service' "$T/result"
+    if _trial unknown; then check "unknown restart scope refused" false; fi
+    check "missing property identified" grep -Fq 'BoundBy returned no data' "$T/result"
+    if _trial extra --allow-audiod-restart; then check "additional dependent refused" false; fi
+    check "additional service identified" grep -Fq 'RequiredBy=other.service' "$T/result"
     check "no early restart" test ! -e "$T/log"
     check "no early override" test ! -d "$T/drop"
     check "supervised trial" _trial ok
@@ -1100,9 +1133,19 @@ TEST
     if _trial failed; then check "failed activation reported" false; fi
     check "no request left" test ! -d "$T/request"
     check "one restoration per activation" is "$(wc -l < "$T/log" | tr -d ' ')" 4
+    printf 'check\nallow Device\n\n' > "$T/enter"
+    if _trial paired_stale --allow-audiod-restart; then check "stale connection refused" false; fi
+    check "stale reason" grep -Fq 'Expected a new connection' "$T/result"
+    check "explicit paired trial" _trial paired --allow-audiod-restart
+    check "fresh authorization" grep -Fq 'Switch to eARC and back' "$T/result"
+    check "paired restoration" is "$(cat "$T/state")" 0
+    printf 'check\n\n' > "$T/enter"
+    check "cancel conversion" _trial paired_cancel --allow-audiod-restart
+    if grep -Fq 'Switch to eARC and back' "$T/result"; then check "no consent transfer" false; fi
+    check "cancel restored stock" is "$(cat "$T/state")" 0
     if _trial broken; then check "failed restoration reported" false; fi
     if _trial retry; then check "second attempt blocked" false; fi
-    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 6
+    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 12
 }
 test_on_picks_copy_without_16bit() {
     feeds_c2
