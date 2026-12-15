@@ -1,5 +1,7 @@
 // The real ARM libasound writes to a virtual file PCM, never to hardware.
+#define _GNU_SOURCE
 #include <alsa/asoundlib.h>
+#include <dlfcn.h>
 #include <assert.h>
 #include <errno.h>
 #include <stdint.h>
@@ -8,6 +10,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+_Static_assert(sizeof(void *) == 4, "expected a 32-bit target");
+typedef int (*pcm_open_fn)(snd_pcm_t **, const char *, snd_pcm_stream_t, int);
+_Static_assert(_Generic(&snd_pcm_open, pcm_open_fn: 1, default: 0),
+               "unexpected ALSA signature");
+
+// A skipped preload can still leave a working PCM.  Check the actual provider.
+static void check_provider(const char *symbol, const char *suffix)
+{
+    Dl_info info;
+    void *address = dlsym(RTLD_DEFAULT, symbol);
+    assert(address && dladdr(address, &info));
+    size_t len = strlen(info.dli_fname), n = strlen(suffix);
+    if (len < n || strcmp(info.dli_fname + len - n, suffix)) {
+        fprintf(stderr, "%s resolved to %s, expected %s\n", symbol, info.dli_fname, suffix);
+        exit(1);
+    }
+}
 
 static void require_ok(const char *operation, int result)
 {
@@ -41,7 +61,7 @@ static void verify(const char *path, const int16_t *samples, size_t count, unsig
 int main(int argc, char **argv)
 {
     // Refuse a normal audio host even if someone invokes the test by hand.
-    if (argc != 4 || access("/dev/snd", F_OK) == 0 || errno != ENOENT ||
+    if (argc != 5 || access("/dev/snd", F_OK) == 0 || errno != ENOENT ||
         access("virtual.conf", R_OK) != 0 ||
         setenv("ALSA_CONFIG_PATH", "./virtual.conf", 1) != 0) {
         fputs("Requires the isolated virtual PCM fixture\n", stderr);
@@ -51,7 +71,14 @@ int main(int argc, char **argv)
     assert(width == 2 || width == 3 || width == 4);
     bool enabled = !strcmp(argv[2], "on");
     bool native = !strcmp(argv[1], "S16_LE");
-    bool redirect = enabled && !native;
+    bool stock = !strcmp(argv[4], "stock");
+    bool disabled = !strcmp(argv[4], "disabled");
+    bool paired = !strcmp(argv[4], "paired");
+    assert(stock || disabled || paired || !strcmp(argv[4], "alone"));
+    check_provider("snd_pcm_open", stock ? "/libasound.so.2" :
+                   disabled ? "/disabled.so" : "/hook.so");
+    if (paired) check_provider("cos", "/companion.so");
+    bool redirect = enabled && !native && !stock && !disabled;
     assert(setenv("UA_TEST_DECISION", native ? "nativeSupported" : "conversionCandidate", 1) == 0);
     bool mmap = !strcmp(argv[3], "mmap");
     const char *path = redirect ? "converted.raw" : "direct.raw";
@@ -87,7 +114,8 @@ int main(int argc, char **argv)
     assert(access(redirect ? "direct.raw" : "converted.raw", F_OK) != 0);
     verify(path, samples, frames * 2, redirect ? width : 2);
     assert(unlink(path) == 0);
-    printf("ALSA %s %s %s: %d stereo frames verified\n",
-           snd_asoundlib_version(), redirect ? argv[1] : "direct S16_LE", argv[3], frames);
+    printf("ALSA %s %s %s %s %s: %d stereo frames verified\n",
+           snd_asoundlib_version(), argv[4], argv[2], redirect ? argv[1] : "direct S16_LE",
+           argv[3], frames);
     return 0;
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The loader probe and fixture interposer have distinct single-symbol interfaces.
+# Both builds expose only the versioned PCM open entry point.
 set -eu
 elf=$(arm-linux-gnueabi-readelf -WhlAdV --dyn-syms "$1")
 require() {
@@ -29,39 +29,31 @@ deps=$(printf '%s\n' "$elf" | awk '/\(NEEDED\)/ {print $NF}')
 exports=$(printf '%s\n' "$elf" | awk '$5 ~ /^(GLOBAL|WEAK)$/ && $7 != "UND" && $7 != "ABS" {print $8}')
 expected_deps='[libc.so.6]
 [ld-linux.so.3]'
-case ${2:-probe} in
-    probe) symbol='ua_probe@@UA_TEST_1' ;;
-    hook|disabled)
-        symbol='snd_pcm_open@@ALSA_0.9'
-        require 'UND dlsym@GLIBC_2\.34 '
-        ;;
-    *) exit 2 ;;
-esac
+case $2 in hook|disabled) ;; *) exit 2 ;; esac
+symbol='snd_pcm_open@@ALSA_0.9'
 if [ "$deps" != "$expected_deps" ] || [ "$exports" != "$symbol" ]; then
     printf 'Unexpected dependencies or exports: %s / %s\n' "$deps" "$exports" >&2
     exit 1
 fi
 
 # Match version indices to the supplying SONAME, including weak references.
-if [ "${2:-probe}" != probe ]; then
-    export LC_ALL=C
-    printf '%s\n' "$elf" | awk '
-        $7 == "UND" && $8 {
-            name[++n] = $8
-            weak[n] = ($5 == "WEAK")
-            gsub(/[()]/, "", $9)
-            version[n] = $9
+export LC_ALL=C
+printf '%s\n' "$elf" | awk '
+    $7 == "UND" && $8 {
+        name[++n] = $8
+        weak[n] = ($5 == "WEAK")
+        gsub(/[()]/, "", $9)
+        version[n] = $9
+    }
+    /File:/ {for (i=1; i<NF; i++) if ($i == "File:") file = $(i+1)}
+    /Name: .*Version:/ {provider[$NF] = file}
+    END {
+        for (i=1; i<=n; i++) {
+            lib = provider[version[i]]
+            if (weak[i]) lib = lib ? "WEAK:" lib : "WEAK"
+            print lib, name[i]
         }
-        /File:/ {for (i=1; i<NF; i++) if ($i == "File:") file = $(i+1)}
-        /Name: .*Version:/ {provider[$NF] = file}
-        END {
-            for (i=1; i<=n; i++) {
-                lib = provider[version[i]]
-                if (weak[i]) lib = lib ? "WEAK:" lib : "WEAK"
-                print lib, name[i]
-            }
-        }' | sort > actual.imports
-    awk -v mode="$2" 'mode != "disabled" || $2 !~ /^(getenv|open)@/' tests/imports |
-        sort > expected.imports
-    diff -u expected.imports actual.imports
-fi
+    }' | sort > actual.imports
+awk -v mode="$2" 'mode != "disabled" || $2 !~ /^(getenv|open)@/' tests/imports |
+    sort > expected.imports
+diff -u expected.imports actual.imports

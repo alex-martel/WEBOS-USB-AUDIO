@@ -10,8 +10,6 @@ compile() {
         -Wl,-z,relro,-z,now,-z,noexecstack,-z,defs,-z,text "$@"
 }
 
-compile -fPIC -shared -Wl,--version-script=tests/probe.map,--no-undefined-version \
-    -o probe.so tests/probe.c
 compile -fPIE -pie -o loader tests/loader.c -ldl
 compile -fPIE -pie -Wl,--wrap=read -o check-endpoint endpoint.c tests/endpoint.c
 
@@ -27,5 +25,5 @@ compile -fPIC -shared -Wl,--version-script=exports.map,--no-undefined-version \
     -o disabled.so interposer.c endpoint.c -ldl
 compile -fPIE -pie -o check-disabled tests/interposer.c ./disabled.so ./fake.so -pthread
 
-compile -fPIE -pie -o check-conversion tests/conversion.c ./hook.so \
+compile -fPIE -pie -o check-conversion tests/conversion.c -ldl \
     -L/opt/alsa/usr/lib/arm-linux-gnueabi -lasound

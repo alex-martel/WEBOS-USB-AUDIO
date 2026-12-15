@@ -1,4 +1,0 @@
-UA_TEST_1 {
-    global: ua_probe;
-    local: *;
-};

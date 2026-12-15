@@ -2,7 +2,7 @@
 # Disposable Linux fixture.  Only fixed test programs in this private directory.
 set -eu
 mkdir isolated
-cp check-no-alsa loader probe.so isolated/
+cp check-no-alsa loader companion.so isolated/
 cd isolated
 
 # The budget is synthetic.  No service manager or UI participates.
@@ -72,8 +72,8 @@ rmdir ticket
 check missing 2 baselinePassed baseline
 
 # No retry if the baseline itself fails.
-mv probe.so unavailable
+mv companion.so unavailable
 mkdir ticket
 check missing 2 recoveryPending "$both"
-grep -Fq 'probe.so' baseline.log
+grep -Fq 'companion.so' baseline.log
 echo 'Isolated ARM recovery checks passed'

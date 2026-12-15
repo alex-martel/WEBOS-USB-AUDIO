@@ -1,4 +1,4 @@
-// Check the probe's versioned entry point under the Debian ARM loader.
+// Baseline for the isolated failure tests.  No hook may be active.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
@@ -19,15 +19,11 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc != 1 || dlsym(RTLD_DEFAULT, "snd_pcm_open")) return 1;
-    void *handle = dlopen("./probe.so", RTLD_NOW | RTLD_LOCAL);
+    void *handle = dlopen("./companion.so", RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
         fprintf(stderr, "%s\n", dlerror());
         return 1;
     }
-    int (*probe)(const char *) = dlvsym(handle, "ua_probe", "UA_TEST_1");
-    if (!probe || probe("arm") != 5 || dlsym(handle, "snd_pcm_open")) {
-        fputs("Unexpected probe interface\n", stderr);
-        return 1;
-    }
+    if (!dlsym(handle, "cos") || dlsym(handle, "snd_pcm_open")) return 1;
     return dlclose(handle) != 0;
 }
