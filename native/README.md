@@ -28,9 +28,18 @@ Upstream device discovery aggregates formats across settings.  Never combine its
 - Only the fixture build accepts [synthetic selection](tests/selection.c).  The ordinary build stays disabled.  The fake provider checks forwarding, errors and concurrency.  The endpoint test replaces a card during sampling while retaining its number and ID.
 - [Virtual PCM tests](tests/conversion.c) compare every output byte for ordinary and memory-mapped writes with opt-in on and off.  S16_LE stays direct.  The [private ALSA configuration](tests/virtual.conf) forces target formats over file and null sinks.  Never play these full-scale samples on hardware.
 - The conversion client links only the normal ALSA provider for PCM calls.  QEMU sets LD_PRELOAD for the ARM child alone.  Each build runs 12 cases with the fixture hook and repeats them after preloading a copy of Debian ARM libm first.  The client checks the providers of snd_pcm_open and, in the paired case, cos.  Fresh disabled and stock processes must stay direct even with synthetic consent.
-- The [one-use experiment](tests/recovery.sh) and [recovery model](../tests/check-recovery.js) cover isolated failure cases.  They cannot establish LG service recovery.  Retire them once equivalent tests exercise the actual artifact and application paths.
+- Before creating a ticket, the [launch test](tests/recovery.sh) checks the supplied Bookworm libc, loader and ALSA libraries for ARM ABI, SONAME and required versioned exports.  For this trial we require default ALSA PCM and built-in plug entry points.  An external plug module alone does not qualify.  Missing, swapped and incomplete providers must fail before the request directory exists.
+- The launch test and [recovery model](../tests/check-recovery.js) cover isolated failure cases.  They cannot establish LG service recovery.  Retire them once equivalent tests exercise the actual artifact and application paths.
 
 The Bookworm ARM build uses a four-byte `time_t`, verified with a compiled size check.  Recheck it when changing toolchains.  The [C2 report](https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/issues/4#issuecomment-7716977965) describes a time ABI mismatch in the copier's direct sound ioctls.  This hook leaves those calls to ALSA.  The reported glibc 2.35 on webOS 25 makes the C2 a candidate for a loader check.  Loading there remains unverified.
+
+## C3 runtime evidence
+
+On firmware 43.21.96, both Bookworm builds passed static checks against the running audiooutputd process's mapped libc, loader and ALSA library.  Read-only inspection used /proc/PID/exe and /proc/PID/map_files, checked file identities against the process filesystem and verified the process start time was unchanged.  The executable, libumi and ALSA matched the archived samples byte for byte.  No streamed binaries were retained or executed locally.
+
+The process uses little-endian ARM32 EABI5 soft-float.  libumi imports `snd_pcm_open@ALSA_0.9`.  LG's ALSA exports that default version and `_snd_pcm_plug_open@@ALSA_0.9`.  The [export check](check-exports.awk) confirmed indirect `memchr` and a four-byte stack guard.  The sole preload, libsystrim.so.3, exported neither snd_pcm_open nor any hook import.
+
+Dynamic binding on webOS remains unverified.  Keep runtime status unknown for activation and repeat preflight with the final trial artifact.
 
 ## Before integration
 
@@ -51,7 +60,19 @@ In the [Bookworm launch test](tests/recovery.sh), two competing starts produce o
 
 Before integration, verify the exact LG command and environment, including any shell changes to inherited variables.  An inaccessible [requester directory](https://man7.org/linux/man-pages/man5/proc_pid_cwd.5.html) must select stock.  The requester can still exit after the check.  A failed ticket removal can leave live permission behind.  End the requesting process and verify disarm before declaring cleanup complete.  The fixture's 30-second deadline uses Linux uptime and is only a test value.
 
-**Uninstall remains open.**  Upstream checks app_gone during cmd_apply at startup.  It cannot guarantee immediate cleanup when an app disappears during a session.  Establish an approved removal path before offering activation.  Never add a boot-time restart to compensate.
+**Before app integration**, investigate removal notifications for the existing watcher.  Sound Out events alone cannot guarantee uninstall cleanup.  Check that refresh_copy and TiviBro ownership changes preserve cleanup.  A separately approved, supervised trial must restore stock before ending the session, independently of app removal.
+
+## C3 native initialization observation
+
+On the OLED65C3PUA (webOS 26, USB Audio 1.2.0), playback was paused.  No shim or copier was active.  Both audio service PIDs stayed unchanged throughout the same boot.
+
+- With LG's output explicitly selected in the app and the A7P attached before enablement, systemprofile changed from false to true.  The app selected `usb_speaker`, but LG's menu entry stayed greyed out and PCM remained closed.  After unplugging, ALSA lost the card while Sound Out still reported USB on two checks six seconds apart.
+- After manually restoring eARC, reconnecting with the flag still true automatically selected USB.  LG's menu entry became selectable.  `audiooutputd` owned card 2 device 0 in `OPEN` with `no setup`.
+- On the second unplug, the card disappeared and Sound Out returned to `external_arc` without user intervention.  The USB flag stayed true.  This verifies the selected route only.  Fallback volume and the role of the app's watcher were not measured.
+- Turning USB Audio off cleared the saved output preference and RAM mount.  With the dongle absent, the flag went from false to true on enablement while eARC remained selected.  Attaching the A7P then automatically selected `usb_speaker`.  Again, `audiooutputd` owned the endpoint in `OPEN` with `no setup`.
+- After the final unplug and Off, Sound Out was back on `external_arc`, the USB flag was false and both the A7P and RAM mount were absent.  This last check cannot distinguish unplug fallback from Off restoring the route.
+
+On this C3, enabling first or reconnecting afterwards was sufficient to open the endpoint without a service restart.  The underlying cause remains uncertain.  Neither run established successful format negotiation or audible playback.
 
 ## Hardware review checklist
 
