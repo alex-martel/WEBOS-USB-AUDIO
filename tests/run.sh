@@ -401,6 +401,77 @@ test_off_tivibro() {
     check "now off" live_is_stock
     check "hook gone" test ! -e "$(HOOK)"
 }
+test_compat_cleanup() {
+    app_install
+    feeds_c2
+    run on --owner org.ohmybahgosh.usbaudio
+    printf 'app.tivibro.tv\n' >> "$(DATA)/owners"
+    _cr="$UA_ROOT/run/ua-trial"
+    mkdir -p "$_cr/request" "$T/bin"
+    chmod 700 "$_cr"
+    : > "$_cr/request/app-restore-v1"
+    cat > "$_cr/trial.sh" <<'RESTORE'
+[ "$1" = restore ] || exit 1
+echo restore >> "$UA_ROOT/restores"
+[ -e "$UA_ROOT/refuse" ] && exit 1
+rm "$UA_ROOT/run/ua-trial/request/app-restore-v1"
+rmdir "$UA_ROOT/run/ua-trial/request"
+RESTORE
+    # The fake TV's files belong to the CI user.  Report their actual modes
+    # with the simulated root uid for just the two controller paths.
+    _stat=$(command -v stat)
+    cat > "$T/bin/stat" <<STAT
+#!/bin/sh
+case "\$3" in "$_cr"|"$_cr/trial.sh") printf '0:'; exec "$_stat" -c %a "\$3" ;; esac
+exec "$_stat" "\$@"
+STAT
+    chmod 755 "$T/bin/stat"
+    PATH="$T/bin:$PATH"
+    chmod 600 "$_cr/trial.sh"
+    json
+    check "restore action available" is "$(field compatSession)" true
+    run compat-off
+    check "compatibility Off succeeded" is "$RC" 0
+    check "compatibility Off preserved main owner" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
+    json
+    check "restore action hidden" is "$(field compatSession)" false
+    mkdir "$_cr/request"
+    : > "$_cr/request/app-restore-v1"
+    rm "$UA_ROOT/restores"
+    chmod 666 "$_cr/trial.sh"
+    run off
+    check "writable controller refused" is "$RC" 1
+    check "untrusted controller never executed" test ! -e "$UA_ROOT/restores"
+    chmod 600 "$_cr/trial.sh"
+    : > "$UA_ROOT/refuse"
+    run output copy
+    check "copier blocked after failed restoration" is "$RC" 1
+    check "copier never started" test ! -f "$(DATA)/copying"
+    run off
+    check "owner retained on restore failure" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
+    rm "$UA_ROOT/refuse"
+    run off
+    check "shared Off restored compatibility" is "$RC" 0
+    check "other owner preserved" is "$(cat "$(DATA)/owners")" app.tivibro.tv
+    check "session removed" test ! -d "$_cr/request"
+
+    # The cached script must still reach restoration after the app disappears.
+    run on --owner org.ohmybahgosh.usbaudio
+    mkdir "$_cr/request"
+    : > "$_cr/request/app-restore-v1"
+    mkdir -p "$UA_ROOT$APPD/app.tivibro.tv"
+    echo '{}' > "$UA_ROOT$APPD/app.tivibro.tv/appinfo.json"
+    rm "$UA_ROOT$APPD/org.ohmybahgosh.usbaudio/appinfo.json"
+    : > "$UA_ROOT/refuse"
+    OUT=$($SH "$(DATA)/usb-audio.sh" apply 2>&1); RC=$?
+    check "uninstall failure reported" is "$RC" 1
+    check "uninstall retained recovery owner" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
+    rm "$UA_ROOT/refuse"
+    OUT=$($SH "$(DATA)/usb-audio.sh" apply 2>&1); RC=$?
+    check "uninstall restored through cached script" is "$RC" 0
+    check "uninstall removed session" test ! -d "$_cr/request"
+    check "uninstall preserved shared owner" is "$(cat "$(DATA)/owners")" app.tivibro.tv
+}
 test_owner_bad() {
     run on --owner '../x'
     check "refused" is "$RC" 1
@@ -1050,6 +1121,9 @@ test_manual_trial() {
     cat >> "$T/test.sh" <<'TEST'
 base=$PWD
 asound=$UA_ROOT/proc/asound
+shared=$base/shared
+mkdir -p "$shared"
+echo org.ohmybahgosh.usbaudio > "$shared/owners"
 drop=$base/drop
 conf=$drop/trial.conf
 hook=$base/hook.so
@@ -1095,14 +1169,10 @@ systemctl() {
             if [ -e "$conf" ]; then
                 grep -Fq "unset PWD SHLVL; exec $exe" "$conf" || return 1
                 [ -d ticket ] || return 1
+                [ "$(cat "$base/selection")" = session ] || return 1
                 if [ "$allow_audiod" = yes ]; then
-                    [ ! -e "$base/selection" ] || return 1
-                    if [ "$scenario" != paired_stale ]; then
-                        mv "$asound/card2" "$base/old-$scenario"
-                        cp -R "$base/old-$scenario" "$asound/card2"
-                    fi
-                else
-                    [ -f "$base/selection" ] || return 1
+                    mv "$asound/card2" "$base/old-$scenario"
+                    cp -R "$base/old-$scenario" "$asound/card2"
                 fi
                 echo 1 > "$base/state"
                 [ "$scenario" != failed ]
@@ -1114,6 +1184,8 @@ systemctl() {
     esac
 }
 preflight() { check_restart_scope; [ "$scenario" != blocked ]; }
+exec 9<.
+flock -x 9
 if [ "$scenario" = retry ]; then cd request; restore; exit; fi
 start
 TEST
@@ -1147,29 +1219,50 @@ TEST
     check "additional service identified" grep -Fq 'RequiredBy=other.service' "$T/result"
     check "no early restart" test ! -e "$T/log"
     check "no early override" test ! -d "$T/drop"
+    if _trial cancelled; then check "activation requires session consent" false; fi
+    check "cancel before service changes" test ! -e "$T/log"
+    printf 'allow\n\n' > "$T/enter"
     check "supervised trial" _trial ok
     check "stock restored" is "$(cat "$T/state")" 0
     check "removed override" test ! -d "$T/drop"
     if _trial failed; then check "failed activation reported" false; fi
     check "no request left" test ! -d "$T/request"
     check "one restoration per activation" is "$(wc -l < "$T/log" | tr -d ' ')" 4
-    printf 'check\nallow Device\n\n' > "$T/enter"
-    if _trial paired_stale --allow-audiod-restart; then check "stale connection refused" false; fi
-    check "stale reason" grep -Fq 'Expected a new connection' "$T/result"
     check "explicit paired trial" _trial paired --allow-audiod-restart
-    check "fresh authorization" grep -Fq 'Switch to eARC and back' "$T/result"
+    check "initial reconnect guidance" grep -Fq 'reconnect the headset once' "$T/result"
     check "paired restoration" is "$(cat "$T/state")" 0
-    printf 'check\n\n' > "$T/enter"
-    check "cancel conversion" _trial paired_cancel --allow-audiod-restart
-    if grep -Fq 'Switch to eARC and back' "$T/result"; then check "no consent transfer" false; fi
-    check "cancel restored stock" is "$(cat "$T/state")" 0
+    # Off from a second process while the foreground trial waits for Enter.
+    # A later foreground exit must leave a newer request alone.
+    rm "$T/enter"
+    mkfifo "$T/enter"
+    _trial external &
+    _trial_pid=$!
+    exec 8>"$T/enter"
+    printf 'allow\n' >&8
+    _wait=0
+    while ! grep -Fq 'Library loaded.' "$T/result" && [ "$_wait" -lt 50 ]; do
+        sleep 0.1
+        _wait=$((_wait + 1))
+    done
+    check "foreground waiting" grep -Fq 'Library loaded.' "$T/result"
+    (cd "$T" && scenario=retry $SH ./test.sh start </dev/null)
+    check "external Off restored stock" is "$(cat "$T/state")" 0
+    mkdir "$T/request"
+    echo later > "$T/selection"
+    printf '\n' >&8
+    exec 8>&-
+    wait "$_trial_pid"
+    check "foreground exit preserved later session" is "$(cat "$T/selection")" later
+    rm "$T/selection" "$T/enter"
+    rmdir "$T/request"
+    printf 'allow\n\n' > "$T/enter"
     if _trial changed; then check "changed restart scope refused" false; fi
     check "restoration revoked selection" test ! -e "$T/selection"
     check "blocked before restoration restart" test ! -d "$T/request/restoring"
     check "restore after dependency removed" _trial retry
     if _trial broken; then check "failed restoration reported" false; fi
     if _trial retry; then check "second attempt blocked" false; fi
-    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 14
+    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 12
 }
 test_on_picks_copy_without_16bit() {
     feeds_c2
@@ -1763,7 +1856,7 @@ test_copy_never_killall() {
 
 for c in fresh check_audiod check_output check_kernel check_configd check_node check_stock \
     on on_twice on_keeps_other_entries flex adopt other_override module module_fails set_fails \
-    off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro owner_bad \
+    off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro compat_cleanup owner_bad \
     restart_apply restart_without_hook apply_no_settings apply_configd_late apply_firmware_changed \
     uninstall uninstall_no_storage uninstall_during_update uninstall_ssh_never uninstall_tivibro_stays app_update_refreshes_copy copy_from_tivibro copy_needs_helper \
     use use_off never_switches_by_itself device_status tone backups_kept only_own_files report helper \

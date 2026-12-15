@@ -304,6 +304,8 @@ The full survey, and how it was done, is in [docs/firmware-audit.md](docs/firmwa
 
 If you turned it on over SSH without the app, run `sh usb-audio.sh off` before deleting the script.
 
+During a supervised native compatibility trial, **Turn off native USB compatibility** in the Sound tab restores the stock audio service and leaves USB Audio enabled.  Turning USB Audio itself off restores the stock audio service before releasing USB Audio's claim.  Speakers + USB starts only after restoration succeeds.  USB Audio also requests restoration before its own update or replacement of the shared startup script.  The experimental library is still enabled from the supervised controller.
+
 ## Over SSH
 
 `usb-audio.sh` works on its own too.  It's inside the app at `/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/assets/usb-audio.sh`, and while USB sound is on, a copy lives in `/var/lib/webosbrew/usb-audio/`, so it keeps working even if the app is removed:

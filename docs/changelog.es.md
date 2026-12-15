@@ -6,6 +6,8 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 
 ### Added
 
+- **Restauración de una sesión supervisada.**  Al apagar USB Audio, cambiar a Altavoces + USB o actualizar la aplicación, primero se restaura el servicio de audio original.
+
 - **Comprobar la salida.**  El comando de solo lectura `native-output-check` indica si la salida USB de LG está activada.  Altavoces + USB y su opción Solo USB usan la copia de audio.
 
 ## [1.3.0] - 2026-12-15

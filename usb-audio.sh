@@ -116,6 +116,7 @@ KEEP_BACKUPS="${UA_KEEP_BACKUPS:-3}"
 HOOK="$R/var/lib/webosbrew/init.d/50-usb-audio"
 # Per-start files, in RAM, in a folder only root can write
 RUN="$R/tmp/usb-audio"
+COMPAT_DIR="$R/run/ua-trial"
 # Updating this app: the last check, the install's state and log
 UPD="$RUN/self-update"
 RELEASES="${UA_RELEASE_BASE:-https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/releases}"
@@ -663,6 +664,7 @@ refresh_copy() {
         ver_ge "$(ver_of "$_ac")" "$(ver_of "$_best")" && _best=$_ac
     done
     [ "$_best" = "$DATA/usb-audio.sh" ] && return 0
+    compat_restore || return 1
     if ! cp "$_best" "$DATA/usb-audio.sh.new" || ! cp "${_best%/*}/ua.js" "$DATA/ua.js.new"; then
         rm -f "$DATA/usb-audio.sh.new" "$DATA/ua.js.new"
         return 0
@@ -1417,6 +1419,21 @@ copy_why() {
     esac
 }
 
+# A supervised session keeps its controller in a private RAM directory.
+# Reuse that version even after an update replaces the shared app script.
+compat_restore() {
+    [ -d "$COMPAT_DIR/request" ] || return 0
+    _crmode=$(stat -c '%u:%a' "$COMPAT_DIR/trial.sh" 2>/dev/null)
+    case "$_crmode" in 0:[0-7][0145][0145]) ;; *) _crmode='' ;; esac
+    if [ -n "$_crmode" ] && [ -f "$COMPAT_DIR/request/app-restore-v1" ] && [ ! -L "$COMPAT_DIR" ] && [ "$(stat -c '%u:%a' "$COMPAT_DIR" 2>/dev/null)" = 0:700 ] &&
+       [ -f "$COMPAT_DIR/trial.sh" ] && [ ! -L "$COMPAT_DIR/trial.sh" ] &&
+       sh "$COMPAT_DIR/trial.sh" restore; then
+        return 0
+    fi
+    say "Stock audio service restoration is incomplete."
+    return 1
+}
+
 # copy_on OWNER: turn on speakers + USB
 copy_on() {
     if ! copy_check; then
@@ -1424,6 +1441,7 @@ copy_on() {
         printf '%s\n' "$COPY_FAILS" | while read -r _f; do say "  - $(copy_why "$_f")"; done
         exit 1
     fi
+    compat_restore || return 1
     secure_data
     if ! kernel_load; then
         die "LG's USB audio module didn't load.  Nothing was changed."
@@ -1626,13 +1644,13 @@ cmd_on() {
     _ow=${1:-$(default_owner)}
     is_root || die "$(why root)"
     _want=$(cget output)
-    if [ "$_want" = copy ]; then copy_on "$_ow"; return 0; fi
-    if [ -z "$_want" ] && ! check_all && copy_check; then copy_on "$_ow"; return 0; fi
+    if [ "$_want" = copy ]; then copy_on "$_ow"; return $?; fi
+    if [ -z "$_want" ] && ! check_all && copy_check; then copy_on "$_ow"; return $?; fi
     # A plugged-in device that doesn't take 16-bit can't play LG's output
     if [ -z "$_want" ] && device && [ -z "$DEV_S16" ] && copy_check; then
         say "$DEV_NAME doesn't take 16-bit sound ($DEV_FORMATS), and LG's USB output only sends 16-bit."
         copy_on "$_ow"
-        return 0
+        return $?
     fi
     # From speakers + USB: stop the copy before LG takes the device
     if copying; then copy_stop; usbonly_release; fi
@@ -1685,6 +1703,7 @@ cmd_off() {
     # Who stays on after this one goes
     if [ -n "$_ow" ]; then _gone=$_ow; else _gone="$APP_ID
 ssh"; fi
+    if has_line "$_gone" "$APP_ID"; then compat_restore || return 1; fi
     _left=''
     for _o in $(owners); do
         has_line "$_gone" "$_o" || _left="$_left$_o
@@ -1761,10 +1780,14 @@ last() {
 # At every start, from the hook: one try, never a loop
 cmd_apply() {
     [ -n "$(owners)" ] || { say "No owners: nothing to do."; return 0; }
-    refresh_copy
+    refresh_copy || return 1
     # Owners whose app was uninstalled
     for _o in $(owners); do
-        if app_gone "$_o"; then owner_del "$_o"; log_change owner-gone "$_o"; fi
+        if app_gone "$_o"; then
+            if [ "$_o" = "$APP_ID" ]; then compat_restore || return 1; fi
+            owner_del "$_o"
+            log_change owner-gone "$_o"
+        fi
     done
     if [ -z "$(owners)" ]; then
         if undo; then say "$(date): the app that turned it on was removed, so it was turned off."
@@ -1875,6 +1898,7 @@ upd_valid() {
 update_install() {
     grep -q '"newer":true' "$UPD/check.json" 2>/dev/null || die '{"error":"nothing-newer"}'
     upd_valid || die '{"error":"bad-check"}'
+    compat_restore >&2 || die '{"error":"compat-restore"}'
     cp "$SELF" "$UPD/run.sh"
     upd_state starting "$(upd_get latest)"
     if command -v setsid >/dev/null 2>&1; then
@@ -1919,7 +1943,7 @@ update_run() {
     [ -d "$DATA" ] && log_change app-updated "$_v"
     rm -f "$UPD/check.json"
     # The copy the startup hook runs gets the new script now
-    refresh_copy
+    refresh_copy || return 1
     sleep 2
     # Open the app again, to show what's new
     luna -n 1 luna://com.webos.applicationManager/launch "{\"id\":\"$APP_ID\",\"params\":{\"updated\":\"$_v\"}}" > /dev/null 2>&1
@@ -1971,6 +1995,9 @@ status_json() {
     _lr=$(cat "$LAST" 2>/dev/null)
     printf '{"version":%s,"state":%s,"supported":%s,"fails":%s,' \
         "$(js "$VERSION")" "$(js "$STATE")" "$(jb "$LG_OK$COPY_OK")" "$(jl "$FAILS")"
+    _session=false
+    if [ -f "$COMPAT_DIR/request/app-restore-v1" ]; then _session=true; fi
+    printf '"compatSession":%s,' "$_session"
     usb_card
     _cvol='null' _cmix='' _ckind=''
     if [ -n "$UCARD" ]; then
@@ -2090,6 +2117,7 @@ mode
 case "${1:-status}" in
     status) if [ "${2:-}" = --json ]; then status_json; else status_text; fi ;;
     native-output-check) native_output_check ;;
+    compat-off) is_root || die "$(why root)"; compat_restore ;;
     check) if [ "${2:-}" = --json ]; then status_json; else cmd_check; fi ;;
     on) cmd_on "$_owner" ;;
     off) cmd_off "$_owner" ;;

@@ -5,6 +5,7 @@ umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin
 export PATH
 asound=/proc/asound
+shared=/var/lib/webosbrew/usb-audio
 base=/run/ua-trial
 unit=audiooutputd.service
 drop=/run/systemd/system/$unit.d
@@ -113,6 +114,12 @@ inventory() {
 }
 
 # Verify the running service and packaged library before arming a launch.
+check_owner() {
+    [ ! -e "$shared/copying" ] || blocked 'Copier active.'
+    [ "$(cat "$shared/owners")" = org.ohmybahgosh.usbaudio ] ||
+        blocked 'USB Audio must be enabled and the sole owner.'
+}
+
 preflight() {
     check_restart_scope
     [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] ||
@@ -146,9 +153,7 @@ preflight() {
     [ ! -e selection ] && [ ! -L selection ] || blocked 'Existing endpoint selection.'
     [ ! -L "$drop" ] && [ ! -e "$conf" ] && [ ! -L "$conf" ] ||
         blocked 'Conflicting service override or linked directory.'
-    [ ! -e /var/lib/webosbrew/usb-audio/copying ] || blocked 'Copier active.'
-    [ "$(cat /var/lib/webosbrew/usb-audio/owners)" = org.ohmybahgosh.usbaudio ] ||
-        blocked 'USB Audio must be enabled and the sole owner.'
+    check_owner
     [ "$(readlink -f "$stock")" = /usr/lib/libsystrim.so.3.0.0 ] ||
         blocked 'Unexpected stock preload path.'
     for lib in libc.so.6 ld-linux.so.3 libasound.so.2.0.0 libsystrim.so.3.0.0 libumi.so.1.0.0; do
@@ -207,7 +212,8 @@ disarm() {
 
 restore() {
     rm -f "$base/selection" || return 1
-    disarm || return 1
+    # A cancelled preflight has no service configuration to withdraw.
+    if [ -e override ] || [ -e attempted ]; then disarm || return 1; fi
     if [ -e attempted ] && ! running "$stock" 0; then
         # Recovery can run in a fresh shell.  Use the original consent and
         # recheck the manager before issuing a second restart job.
@@ -226,7 +232,7 @@ restore() {
         rmdir "$drop" || return 1
         rm created-drop || return 1
     fi
-    rm -f attempted override paired || return 1
+    rm -f attempted override paired app-restore-v1 || return 1
     if [ -d restoring ]; then rmdir restoring || return 1; fi
     cd "$base" && rmdir request
 }
@@ -235,6 +241,12 @@ finish() {
     result=$?
     trap - EXIT
     trap '' INT TERM HUP
+    # Another caller may already have restored and started a new session.
+    # This controller can clean up only the request it originally entered.
+    if [ "${unlocked:-no}" = yes ]; then
+        flock -x 9 || exit 1
+        [ . -ef "$base/request" ] || exit "$result"
+    fi
     if ! restore; then
         echo 'Stock restoration unverified. Stop and inspect the service.' >&2
         exit 1
@@ -243,40 +255,21 @@ finish() {
     exit "$result"
 }
 
-# A paired restart loses USB recognition on the C3. Let LG open the new
-# connection unmodified, then authorize only a subsequent open of that card.
-confirm_reconnect() {
-    echo 'Routing disabled.  Reconnect the headset with playback paused, then type check.  Enter ends the trial.'
-    read -r reply
-    [ "$reply" = check ] || exit 0
-    fresh=$(select_endpoint)
-    read -r _ old_id old_inode _ <<EOF
-$decision
-EOF
-    read -r card id inode _ <<EOF
-$fresh
-EOF
-    [ "$id" = "$old_id" ] && [ "$inode" != "$old_inode" ] ||
-        blocked 'Expected a new connection with the original ALSA ID.'
-    echo "Card $card, ID $id, inode $inode.  Type allow $id to convert on the next open.  Enter cancels."
-    read -r reply
-    [ "$reply" = "allow $id" ] || exit 0
-    running "$stock:$hook" 1 || blocked 'Trial process changed.'
-    current=$(select_endpoint)
-    [ "$fresh" = "$current" ] || blocked 'Connection changed during confirmation.'
-    printf '%s\n' "$fresh" > "$base/selection"
-    echo 'Keep playback paused.  Switch to eARC and back to USB without unplugging.'
-}
-
 start() {
     echo 'Checking the stock service and runtime libraries before activation.'
     preflight
     echo 'Checking the USB playback endpoint.'
     decision=$(select_endpoint)
+    echo 'Allow conversion for eligible USB devices connected during this session?  Type allow to continue.'
+    read -r answer
+    [ "$answer" = allow ] || blocked 'Session cancelled before activation.'
     mkdir request
     cd request
     trap finish EXIT
     trap 'exit 1' INT TERM HUP
+    : > app-restore-v1
+    check_owner
+    stock_unit || blocked 'The stock service changed during confirmation.'
     read -r now _ < /proc/uptime
     deadline=$((${now%%.*} + 30))
     cat > override <<UNIT
@@ -295,9 +288,9 @@ UNIT
     [ "$(prop MainPID)" = "$pid" ]
     current=$(select_endpoint)
     [ "$current" = "$decision" ]
-    if [ "$allow_audiod" = no ]; then
-        printf '%s\n' "$decision" > "$base/selection"
-    fi
+    # Consent lasts for this session.  The hook checks the current device
+    # on the first open, including after LG rediscovers a reconnected dongle.
+    printf 'session\n' > "$base/selection"
     if [ "$allow_audiod" = yes ]; then : > paired; fi
     : > attempted
     mkdir ticket
@@ -308,9 +301,13 @@ UNIT
     running "$stock:$hook" 1
     if [ "$allow_audiod" = yes ]; then
         systemctl is-active --quiet audiod.service
-        confirm_reconnect
+        echo 'If LG does not show the USB output, reconnect the headset once.'
     fi
-    echo 'Trial mapped. Press Enter to restore stock audio.'
+    # Other callers may restore once the one-use override has been withdrawn.
+    # Keep the directory descriptor open so the foreground exit can serialize.
+    unlocked=yes
+    flock -u 9
+    echo 'Library loaded.  Press Enter to restore stock audio.'
     read -r _
 }
 
@@ -343,6 +340,11 @@ if [ "$1" = runtime-check ]; then
     runtime_check
     exit
 fi
+# Keep activation and restoration mutually exclusive, including when the
+# app and the foreground terminal both request Off.  Kernel releases the
+# lock if the controller exits unexpectedly.
+exec 9<.
+flock -n -x 9 || blocked 'Another compatibility action is running or the session lock is unavailable.'
 if [ "$1" = check ]; then
     preflight
     select_endpoint

@@ -290,6 +290,7 @@
             (both ? T('LG\'s USB output.  OK switches to speakers + USB') : T('LG\'s USB output'));
         $('use-row').style.display = copy ? 'none' : '';
         document.querySelector('[data-action="where"]').style.display = copy ? 'none' : '';
+        $('compat-off-row').style.display = s.compatSession ? '' : 'none';
         var showCopy = copy && on;
         $('vol-row').style.display = showCopy ? '' : 'none';
         $('delay-row').style.display = showCopy ? '' : 'none';
@@ -581,7 +582,14 @@
         eqDraw();
     }
 
+    function restoreNotice(s) {
+        return s && s.compatSession ? p(esc(T('Restoring normal audio briefly interrupts sound.  The TV may also restart its main audio service.'))) : '';
+    }
     var actions = {
+        compatoff: function () {
+            confirm(T('Turn off native USB compatibility'), restoreNotice(state),
+                function () { act(T('Turn off native USB compatibility'), 'compat-off'); });
+        },
         main: function () {
             var s = state;
             if (!s || s.state === 'unavailable') {
@@ -595,7 +603,7 @@
             if (s.state === 'on') {
                 var others = (s.owners || []).filter(function (o) { return o !== 'org.ohmybahgosh.usbaudio' && o !== 'ssh'; });
                 confirm(T('Turn USB sound off?'),
-                    (s.usbOutput ? p(esc(T('The sound goes back to {out} first, so nothing goes quiet.', { out: outName(s.prevOutput || 'tv_speaker') }))) : '') +
+                    restoreNotice(s) + (s.usbOutput ? p(esc(T('The sound goes back to {out} first, so nothing goes quiet.', { out: outName(s.prevOutput || 'tv_speaker') }))) : '') +
                     (others.length ? p(esc(T('{who} also uses it, so it stays on until {who} turns it off too.', { who: others.map(ownerName).join(', ') }))) :
                         p(esc(s.output === 'copy' ? T('The copy stops, and the TV is back to how LG ships it.') : T('USB Device leaves LG\'s Sound Out menu, and the TV is back to how LG ships it.')))),
                     function () { act(T('Turning USB sound off'), 'off'); });
@@ -646,7 +654,7 @@
             confirm(to === 'copy' ? T('Switch to speakers + USB?') : T('Switch to LG\'s USB output?'),
                 to === 'copy' ?
                     p(esc(T('The TV keeps playing through its own Sound Out, and the USB device gets a copy of the sound.  Its volume is set here, not with the remote, and it can be a little behind the picture: Audio delay lines it up.'))) +
-                    p(esc(T('LG\'s own USB output is switched off for this.'))) :
+                    p(esc(T('LG\'s own USB output is switched off for this.'))) + restoreNotice(s) :
                     p(esc(T('The USB device becomes the TV\'s Sound Out when it\'s plugged in: the remote\'s volume and LG\'s lip sync work, and the speakers go quiet.'))),
                 function () { act(T('Switching'), 'output ' + to); });
         },
@@ -820,6 +828,7 @@
     // An update error code in plain words
     function updErr(e) {
         return {
+            'compat-restore': TS('Stock audio service restoration is incomplete.'),
             'no-node': T('this TV has no Node.js to check with'),
             'bad-signature': T('the release isn\'t signed with the project\'s key, so it wasn\'t trusted'),
             'unexpected-url': T('the release points somewhere it shouldn\'t, so it wasn\'t trusted'),
@@ -864,7 +873,7 @@
         }
         confirm(T('Update to v{v}?', { v: upd.latest }),
             (upd.notesLang ? notesHtml(upd.notesLang, true) : (upd.notes ? notesHtml(upd.notes) : '')) +
-            p(esc(T('The Homebrew Channel downloads and installs it, after checking it\'s the signed release.  The app closes and opens again.  USB sound stays as it is the whole time.'))),
+            (state && state.compatSession ? restoreNotice(state) : p(esc(T('The Homebrew Channel downloads and installs it, after checking it\'s the signed release.  The app closes and opens again.  USB sound stays as it is the whole time.')))),
             function () {
                 busy = true;
                 working(T('Updating to v{v}', { v: upd.latest }));

@@ -6,6 +6,8 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 ### Added
 
+- **Restore a supervised session.**  Off, switching to Speakers + USB and updating the app first restore stock audio.  Other apps keep their claim on the shared USB setting.
+
 - **Check the output mode.**  The read-only `native-output-check` command reports whether LG's USB output is enabled.  Speakers + USB and its USB only option both use the audio copier.
 
 ## [1.3.0] - 2026-12-15

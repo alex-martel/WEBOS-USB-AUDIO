@@ -21,6 +21,8 @@
     var NAMES = { en: 'English', ru: 'Русский', es: 'Español' };
 
     var es = {
+        'Turn off native USB compatibility': 'Desactivar la compatibilidad USB nativa',
+        'Restoring normal audio briefly interrupts sound.  The TV may also restart its main audio service.': 'Al restaurar el sonido normal, el audio se interrumpe brevemente.  El televisor también puede reiniciar su servicio de audio principal.',
         'just now': 'ahora mismo',
         '{n} minutes ago': 'hace {n} minutos',
         '{n} hours ago': 'hace {n} horas',
@@ -334,6 +336,8 @@
     };
 
     var ru = {
+        'Turn off native USB compatibility': 'Выключить совместимость USB-выхода LG',
+        'Restoring normal audio briefly interrupts sound.  The TV may also restart its main audio service.': 'При восстановлении обычного режима звук ненадолго прервётся.  Телевизор также может перезапустить основную службу звука.',
         'just now': 'только что',
         '{n} minutes ago': '{n} мин. назад',
         '{n} hours ago': '{n} ч назад',
@@ -649,6 +653,7 @@
     // The script's messages after an action (and a start's result, in Last
     // start), line by line.  "  - " starts a reason in a list.
     var esScript = [
+        [/^Stock audio service restoration is incomplete\.$/, 'No se ha completado la restauración del servicio de audio original.'],
         [/^Speakers \+ USB is selected or running\.  USB only also uses Speakers \+ USB\.$/, 'Altavoces + USB está seleccionado o en uso.  Solo USB también usa Altavoces + USB.'],
         [/^Turn on LG's USB output first\.$/, 'Activa primero la salida USB de LG.'],
         [/^LG's USB output is enabled\.$/, 'La salida USB de LG está activada.'],
@@ -727,6 +732,7 @@
     ];
 
     var ruScript = [
+        [/^Stock audio service restoration is incomplete\.$/, 'Не удалось подтвердить восстановление штатной службы звука.'],
         [/^Speakers \+ USB is selected or running\.  USB only also uses Speakers \+ USB\.$/, 'Режим «Динамики + USB» выбран или уже работает.  «Только USB» также использует этот режим.'],
         [/^Turn on LG's USB output first\.$/, 'Сначала включите USB-выход LG.'],
         [/^LG's USB output is enabled\.$/, 'USB-выход LG включён.'],
