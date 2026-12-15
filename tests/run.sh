@@ -514,21 +514,21 @@ test_copy_from_tivibro() {
     run_app on
     _tb="$UA_ROOT$APPD/app.tivibro.tv/assets"
     mkdir -p "$_tb"; echo '{}' > "$UA_ROOT$APPD/app.tivibro.tv/appinfo.json"
-    sed 's/^VERSION="[^"]*"/VERSION="1.2.0"/' "$ROOT/usb-audio.sh" > "$_tb/usb-audio.sh"; cp "$ROOT/ua.js" "$_tb/"
+    sed 's/^VERSION="[^"]*"/VERSION="99.0.0"/' "$ROOT/usb-audio.sh" > "$_tb/usb-audio.sh"; cp "$ROOT/ua.js" "$_tb/"
     restart
     run_data apply
-    check "took tivibro's newer copy" grep -q 'VERSION="1.2.0"' "$(DATA)/usb-audio.sh"
+    check "took tivibro's newer copy" grep -q 'VERSION="99.0.0"' "$(DATA)/usb-audio.sh"
     sed 's/^VERSION="[^"]*"/VERSION="0.9.0"/' "$ROOT/usb-audio.sh" > "$_tb/usb-audio.sh"
     restart
     run_data apply
-    check "older never replaces newer" grep -q 'VERSION="1.2.0"' "$(DATA)/usb-audio.sh"
+    check "older never replaces newer" grep -q 'VERSION="99.0.0"' "$(DATA)/usb-audio.sh"
 }
 test_copy_needs_helper() {
     app_install
     run_app on
     _tb="$UA_ROOT$APPD/app.tivibro.tv/assets"
     mkdir -p "$_tb"
-    sed 's/^VERSION="[^"]*"/VERSION="1.2.0"/' "$ROOT/usb-audio.sh" > "$_tb/usb-audio.sh"
+    sed 's/^VERSION="[^"]*"/VERSION="99.0.0"/' "$ROOT/usb-audio.sh" > "$_tb/usb-audio.sh"
     restart
     run_data apply
     check "no ua.js next to it: not taken" grep -q "$(grep -m1 '^VERSION=' "$ROOT/usb-audio.sh")" "$(DATA)/usb-audio.sh"
