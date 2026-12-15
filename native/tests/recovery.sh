@@ -2,6 +2,8 @@
 # Disposable Linux fixture.  Only the emulated ARM child gets the preload.
 set -eu
 umask 077
+# Check the exact fixture before creating any request or ticket.
+sh ../check-elf.sh hook.so hook "$@"
 mkdir isolated
 cp loader companion.so hook.so check-no-alsa isolated/
 cd isolated

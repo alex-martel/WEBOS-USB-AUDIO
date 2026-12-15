@@ -8,6 +8,9 @@ playback() {
         -E LD_PRELOAD="$1" ./check-conversion "$2" "$3" "$4" "$5"
 }
 
+libc=/usr/arm-linux-gnueabi/lib/libc.so.6
+loader=/usr/arm-linux-gnueabi/lib/ld-linux.so.3
+alsa=/opt/alsa/usr/lib/arm-linux-gnueabi/libasound.so.2
 for pass in first second; do
     mkdir "$pass"
     cp -R build.sh endpoint.c endpoint.h exports.map interposer.c tests "$pass/"
@@ -22,9 +25,38 @@ for pass in first second; do
             exit 1
         fi
         qemu-arm -L /usr/arm-linux-gnueabi ./check-endpoint
-        sh ../check-elf.sh hook.so hook
-        sh ../check-elf.sh disabled.so disabled
-        sh tests/recovery.sh
+        sh ../check-elf.sh disabled.so disabled "$libc" "$loader" "$alsa"
+        # The C3 libc exposes memchr as a GNU indirect function.  Exercise
+        # that static inventory without executing or distributing LG code.
+        sed '/^libc.so.6 memchr@/s/ FUNC / IFUNC /' exports > indirect
+        grep -q ' memchr@GLIBC_2.4 IFUNC ' indirect
+        awk -f ../check-exports.awk indirect actual.imports
+        sed 's/memchr@GLIBC_2.4 /memchr@GLIBC_2.99 /; / __stack_chk_guard@/s/ OBJECT 4$/ OBJECT 8/' indirect > invalid
+        if awk -f ../check-exports.awk invalid actual.imports > rejection; then
+            echo 'Accepted wrong symbol version or guard size' >&2
+            exit 1
+        fi
+        grep -Fq 'memchr@GLIBC_2.4' rejection
+        grep -Fq '__stack_chk_guard@GLIBC_2.4' rejection
+        # Rejected runtimes must never reach ticket creation.
+        reject_runtime() {
+            reason=$1
+            shift
+            if sh tests/recovery.sh "$@" 2> rejection; then
+                echo 'Accepted incompatible runtime' >&2
+                exit 1
+            fi
+            test ! -e isolated
+            grep -Fq "$reason" rejection
+        }
+        reject_runtime 'Expected libc.so.6' "$loader" "$libc" "$alsa"
+        reject_runtime 'missing-libc.so' missing-libc.so "$loader" "$alsa"
+        reject_runtime 'missing-loader.so' "$libc" missing-loader.so "$alsa"
+        reject_runtime 'missing.so' "$libc" "$loader" missing.so
+        # Correct SONAME and PCM open, but no plug.
+        reject_runtime 'Missing runtime export: libasound.so.2 _snd_pcm_plug_open@ALSA_0.9' \
+            "$libc" "$loader" no-plug.so
+        sh tests/recovery.sh "$libc" "$loader" "$alsa"
         qemu-arm -L /usr/arm-linux-gnueabi ./check-no-alsa
         qemu-arm -L /usr/arm-linux-gnueabi ./check-disabled disabled
         qemu-arm -L /usr/arm-linux-gnueabi ./check-interposer
@@ -48,7 +80,7 @@ cmp first/check-conversion second/check-conversion
 cmp first/disabled.so second/disabled.so
 cmp first/hook.so second/hook.so
 cmp first/check-endpoint second/check-endpoint
-if sh check-elf.sh first/loader hook 2>/dev/null; then
+if sh check-elf.sh first/loader hook "$libc" "$loader" "$alsa" 2>/dev/null; then
     echo 'ELF checker accepted an executable as a library' >&2
     exit 1
 fi
