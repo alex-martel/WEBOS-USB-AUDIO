@@ -1026,6 +1026,76 @@ test_playback_formats() {
     : > "$UA_ROOT/proc/asound/card2/stream0"
     check "missing format data" is "$(playback_status)" capabilitiesUnknown
 }
+test_manual_trial() {
+    # Exercise the standalone functions with fake paths and no service manager.
+    usb_dac
+    cp "$ROOT/ua.js" "$T/"
+    sed '/^# Manual entry point/,$d' "$ROOT/native/trial.sh" > "$T/test.sh"
+    cat >> "$T/test.sh" <<'TEST'
+base=$PWD
+asound=$UA_ROOT/proc/asound
+drop=$base/drop
+conf=$drop/trial.conf
+hook=$base/hook.so
+pid=1234
+prop() {
+    case $1 in
+        MainPID) echo "$pid" ;;
+        DropInPaths) echo "$conf" ;;
+    esac
+}
+stock_unit() { [ ! -e "$conf" ]; }
+running() { [ "$(cat "$base/state")" = "$2" ]; }
+sleep() { :; }
+systemctl() {
+    case $1 in
+        daemon-reload) return 0 ;;
+        restart)
+            echo restart >> "$base/log"
+            if [ -e "$conf" ]; then
+                grep -Fq "exec $exe" "$conf" || return 1
+                [ -d ticket ] && [ -f "$base/selection" ] || return 1
+                echo 1 > "$base/state"
+                [ "$scenario" != failed ]
+            else
+                [ ! -e "$base/selection" ] && [ "$scenario" != broken ] || return 1
+                echo 0 > "$base/state"
+            fi ;;
+        *) return 1 ;;
+    esac
+}
+scenario=$1
+preflight() { [ "$scenario" != blocked ]; }
+if [ "$scenario" = retry ]; then cd request; restore; exit; fi
+start
+TEST
+    _card="$UA_ROOT/proc/asound/card2"
+    echo Device > "$_card/id"
+    _trial() { (cd "$T" && $SH ./test.sh "$1" < ./enter) > "$T/result" 2>&1; }
+    echo > "$T/enter"
+    echo 0 > "$T/state"
+    _open() {
+        printf 'state: OPEN\nowner_pid   : 1234\n' > "$_card/pcm0p/sub0/status"
+        echo 'no setup' > "$_card/pcm0p/sub0/hw_params"
+    }
+    _open
+    if _trial native; then check "native refused" false; fi
+    dac_no16
+    if _trial running; then check "configured endpoint refused" false; fi
+    _open
+    if _trial blocked; then check "preflight refused" false; fi
+    check "no early restart" test ! -e "$T/log"
+    check "no early override" test ! -d "$T/drop"
+    check "supervised trial" _trial ok
+    check "stock restored" is "$(cat "$T/state")" 0
+    check "removed override" test ! -d "$T/drop"
+    if _trial failed; then check "failed activation reported" false; fi
+    check "no request left" test ! -d "$T/request"
+    check "one restoration per activation" is "$(wc -l < "$T/log" | tr -d ' ')" 4
+    if _trial broken; then check "failed restoration reported" false; fi
+    if _trial retry; then check "second attempt blocked" false; fi
+    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 6
+}
 test_on_picks_copy_without_16bit() {
     feeds_c2
     dac_no16 S24_3LE
@@ -1625,7 +1695,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     update_newer update_same update_lang update_bad_signature update_wrong_url update_install update_install_fails update_check_edited changes \
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
-    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv playback_formats on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
+    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv playback_formats manual_trial on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_curve copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_headphone_on_webos26 usbonly_headphone_reverted usbonly_headphone_user_picks_output usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done

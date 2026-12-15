@@ -13,7 +13,7 @@ loader=/usr/arm-linux-gnueabi/lib/ld-linux.so.3
 alsa=/opt/alsa/usr/lib/arm-linux-gnueabi/libasound.so.2
 for pass in first second; do
     mkdir "$pass"
-    cp -R build.sh endpoint.c endpoint.h exports.map interposer.c tests "$pass/"
+    cp -R trial.sh build.sh endpoint.c endpoint.h exports.map interposer.c tests "$pass/"
     (
         cd "$pass"
         sh build.sh

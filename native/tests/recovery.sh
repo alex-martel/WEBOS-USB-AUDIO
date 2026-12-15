@@ -5,7 +5,7 @@ umask 077
 # Check the exact fixture before creating any request or ticket.
 sh ../check-elf.sh hook.so hook "$@"
 mkdir isolated
-cp loader companion.so hook.so check-no-alsa isolated/
+cp trial.sh loader companion.so hook.so check-no-alsa isolated/
 cd isolated
 base=$PWD
 mkdir request
@@ -20,10 +20,7 @@ export UA_TEST_MARKER='keep this'
 launch() (
     cd "$base"
     preload=./companion.so
-    if rmdir request/ticket 2>/dev/null &&
-        [ request -ef "/proc/$owner/cwd" ] &&
-        read -r now _ < /proc/uptime &&
-        [ "${now%%.*}" -lt "$deadline" ]; then
+    if (cd request && sh ../trial.sh claim "$owner" "$deadline") 2>/dev/null; then
         preload=$preload:./hook.so
     fi
     exec timeout -k 1 3 qemu-arm -L /usr/arm-linux-gnueabi \
