@@ -70,8 +70,8 @@ running() {
     [ "$(readlink "/proc/$pid/exe")" = "$exe" ] &&
     [ "$(tr '\000' ' ' < "/proc/$pid/cmdline")" = "$exe " ] &&
     [ "$(tr '\000' '\n' < "/proc/$pid/environ" | grep '^LD_PRELOAD=')" = "LD_PRELOAD=$1" ] &&
-    awk -v file="$hook" -v want="$2" '
-        $6 == "/usr/lib/libsystrim.so.3.0.0" && NF == 6 {stock=1}
+    awk -v file="$hook" -v want="$2" -v preload="$(readlink -f "$stock")" '
+        $6 == preload && NF == 6 {stock=1}
         $6 == file {seen=1; if (NF != 6) invalid=1}
         END {exit !(stock && !invalid && seen+0 == want)}
     ' "/proc/$pid/maps" && [ "$pid" = "$(prop MainPID)" ]
@@ -88,7 +88,8 @@ mapped_file() {
         END {if (!range || invalid) exit 1; print range}
     ' "/proc/$pid/maps") || return 1
     entry=/proc/$pid/map_files/$range
-    [ -f "$entry" ] || return 1
+    installed=$(readlink "$entry") || return 1
+    [ -f "$entry" ] && [ "$installed" -ef "$entry" ] || return 1
     printf '%s\n' "$entry"
 }
 
@@ -106,12 +107,12 @@ runtime_check() {
     [ "$pid" = "$(prop MainPID)" ] || blocked 'audiooutputd changed during the check.'
 }
 
-# Run from the root of a private reviewed mirror on the build host.
-inventory() {
-    sha256sum usr/sbin/audiooutputd usr/lib/libc.so.6 usr/lib/ld-linux.so.3 \
-        usr/lib/libasound.so.2.0.0 usr/lib/libsystrim.so.3.0.0 usr/lib/libumi.so.1.0.0 \
-        usr/share/alsa/alsa.conf etc/asound.conf run/ua-trial/hook.so \
-        run/ua-trial/ua.js run/ua-trial/trial.sh run/ua-trial/probe run/ua-trial/usb-audio.sh
+# The supervised operator still verifies the files staged from this build.
+# Firmware and LG libraries are checked against the running process instead.
+verify_artifacts() {
+    sums=$(sha256sum hook.so probe trial.sh usb-audio.sh ua.js) || blocked 'Cannot hash the staged application files.'
+    approved=$(cat artifacts.sha256) || blocked 'Missing application build checksums.'
+    [ -n "$approved" ] && [ "$sums" = "$approved" ] || blocked 'Staged files differ from the reviewed build.'
 }
 
 # Verify the running service and packaged library before arming a launch.
@@ -122,6 +123,7 @@ check_owner() {
 }
 
 preflight() {
+    verify_artifacts
     check_restart_scope
     [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] ||
         blocked 'The trial library is missing, linked or not executable.'
@@ -130,8 +132,8 @@ preflight() {
     running "$stock" 0 || blocked 'Cannot confirm the stock audiooutputd process and preload.'
     # BusyBox adds these when entering sh. Only unset them for a matching baseline.
     env_lines=$(tr '\000' '\n' < "/proc/$pid/environ") || blocked 'Cannot read stock environment.'
-    if printf '%s\n' "$env_lines" | grep -E '^(PWD|SHLVL)=' >/dev/null; then
-        blocked 'Unexpected stock shell variables.'
+    if printf '%s\n' "$env_lines" | grep -E '^(PWD|SHLVL|LD_LIBRARY_PATH|LD_AUDIT|ALSA_CONFIG_PATH|ALSA_PLUGIN_DIR)=' >/dev/null; then
+        blocked 'Cannot reproduce the service loader, ALSA or shell environment.'
     fi
     unset env_lines
     awk '$1=="Uid:" && $3=="0" {ok=1} END {exit !ok}' "/proc/$pid/status" ||
@@ -155,20 +157,9 @@ preflight() {
     [ ! -L "$drop" ] && [ ! -e "$conf" ] && [ ! -L "$conf" ] ||
         blocked 'Conflicting service override or linked directory.'
     check_owner
-    [ "$(readlink -f "$stock")" = /usr/lib/libsystrim.so.3.0.0 ] ||
-        blocked 'Unexpected stock preload path.'
-    for lib in libc.so.6 ld-linux.so.3 libasound.so.2.0.0 libsystrim.so.3.0.0 libumi.so.1.0.0; do
-        file=/usr/lib/$lib
-        range=$(awk -v f="$file" '$6==f && NF==6 && !seen++ {print $1}' "/proc/$pid/maps")
-        [ -n "$range" ] && [ "$file" -ef "/proc/$pid/map_files/$range" ] ||
-            blocked "Cannot verify the mapped $lib."
-    done
+    stock_map=$(mapped_file '/libsystrim\.so\.3(\.[0-9]+)*$') || blocked 'Cannot verify the stock preload mapping.'
+    [ "$stock" -ef "$stock_map" ] || blocked 'The installed stock preload differs from the running service.'
     [ "$exe" -ef "/proc/$pid/exe" ] || blocked 'Executable identity changed.'
-    cd /
-    sums=$(inventory) || blocked 'Cannot hash all runtime and trial files.'
-    approved=$(cat "$base/reviewed.sha256") || blocked 'Missing review inventory.'
-    [ -n "$approved" ] && [ "$sums" = "$approved" ] || blocked 'Runtime or trial files differ from the review inventory.'
-    cd "$base"
     checked_pid=$pid
     runtime_check
     [ "$pid" = "$checked_pid" ] || blocked 'Service changed during preflight.'
@@ -329,6 +320,22 @@ UNIT
     wait_session
 }
 
+lock_session() {
+    command -v flock >/dev/null 2>&1 || blocked 'This TV lacks flock for safe activation and restoration.'
+    exec 9<.
+    flock -n -x 9 || blocked 'Cannot acquire the session lock.  Another action may be running.'
+    if [ "$1" != restore ]; then
+        # A second open of the same directory must contend with the first.
+        # After release it must succeed.  Test before writing any service state.
+        exec 8<.
+        if flock -n -x 8; then blocked 'The session lock does not exclude other callers.'; fi
+        if ! flock -u 9 || ! flock -n -x 8 || ! flock -u 8 || ! flock -n -x 9; then
+            blocked 'Cannot release and reacquire the session lock.'
+        fi
+        exec 8<&-
+    fi
+}
+
 allow_audiod=no
 case "${1:-}:${2:-}" in
     check:--allow-audiod-restart|start:--allow-audiod-restart)
@@ -341,12 +348,6 @@ esac
 
 # Manual entry point
 case ${1:-} in
-    inventory)
-        # Host only. Run from a disposable mirror with the native sources.
-        (cd native && sh check-elf.sh ../run/ua-trial/hook.so hook \
-            ../usr/lib/libc.so.6 ../usr/lib/ld-linux.so.3 ../usr/lib/libasound.so.2.0.0) >&2
-        inventory
-        exit ;;
     runtime-check|check|start|restore) ;;
     *) echo 'Usage: trial.sh runtime-check|check|start|restore' >&2; exit 2 ;;
 esac
@@ -355,14 +356,14 @@ esac
     blocked 'Expected a private root-owned mode 0700 trial directory.'
 cd "$base"
 if [ "$1" = runtime-check ]; then
+    verify_artifacts
     runtime_check
     exit
 fi
 # Keep activation and restoration mutually exclusive, including when the
 # app and the foreground terminal both request Off.  Kernel releases the
 # lock if the controller exits unexpectedly.
-exec 9<.
-flock -n -x 9 || blocked 'Another compatibility action is running or the session lock is unavailable.'
+lock_session "$1"
 if [ "$1" = check ]; then
     preflight
     select_endpoint

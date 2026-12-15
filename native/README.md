@@ -4,11 +4,10 @@ The [supervised trial](trial.sh) is a standalone development script under review
 
 ## Run the checks
 
-From the repository root, run the detector and recovery checks with Node 20, then use Docker or Podman for the native tests.
+From the repository root, run the detector checks with Node 20, then use Docker or Podman for the native tests.
 
 ```sh
 node tests/check-compat.js
-node tests/check-recovery.js
 sh native/run.sh
 ```
 
@@ -35,55 +34,31 @@ Upstream device discovery aggregates formats across settings.  Never combine its
 - [Virtual PCM tests](tests/conversion.c) compare every output byte for ordinary and memory-mapped writes with opt-in on and off.  S16_LE stays direct.  The [private ALSA configuration](tests/virtual.conf) forces target formats over file and null sinks.  Never play these full-scale samples on hardware.
 - The conversion client links only the normal ALSA provider for PCM calls.  QEMU sets LD_PRELOAD for the ARM child alone.  Each build runs 12 cases with the trial hook and repeats them after preloading a copy of Debian ARM libm first.  The client checks the providers of snd_pcm_open and, in the paired case, cos.  Fresh disabled and stock processes must stay direct even with synthetic consent.
 - Before creating a ticket, the [launch test](tests/recovery.sh) checks the supplied Bookworm libc, loader and ALSA libraries for ARM ABI, SONAME and required versioned exports.  For this trial we require default ALSA PCM and built-in plug entry points.  An external plug module alone does not qualify.  Missing, swapped and incomplete providers must fail before the request directory exists.
-- The launch test and [recovery model](../tests/check-recovery.js) cover isolated failure cases.  They cannot establish LG service recovery.  Retire them once equivalent tests exercise the actual artifact and application paths.
+- The ARM recovery test runs the actual ticket claim during competing and failed launches.  The fake TV runs the controller's restoration code, including external Off, uninstall and a failed stock restart.  A service failure can trigger LG's retry before shell cleanup runs, so the launch must consume the ticket before loading the hook.
 
 The Bookworm ARM build uses a four-byte `time_t`, verified with a compiled size check.  Recheck it when changing toolchains.  The [C2 report](https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/issues/4#issuecomment-7716977965) describes a time ABI mismatch in the copier's direct sound ioctls.  This hook leaves those calls to ALSA.  The reported glibc 2.35 on webOS 25 makes the C2 a candidate for a loader check.  Loading there remains unverified.
 
-## C3 runtime evidence
+## C3 hardware checkpoint
 
-Before the selection change, the fixture and disabled builds on firmware 43.21.96 passed static checks against the running audiooutputd process's mapped libc, loader and ALSA library.  Read-only inspection used /proc/PID/exe and /proc/PID/map_files, checked file identities against the process filesystem and verified the process start time was unchanged.  The executable, libumi and ALSA matched the archived samples byte for byte.  No streamed binaries were retained or executed locally.
+At `948a4b4`, an OLED65C3PUA (firmware 43.21.96, webOS 26 / 11.2.0-3711) played clean stereo audio through the SteelSeries Arctis Nova 7P.  LG's audiooutputd owned the 48 kHz S24_3LE stream with MMAP_INTERLEAVED access, a period of 1024 and a buffer of 16384.  The hook coexisted with libsystrim.  The copier was off.
 
-The process uses little-endian ARM32 EABI5 soft-float.  libumi imports `snd_pcm_open@ALSA_0.9`.  LG's ALSA exports that default version and `_snd_pcm_plug_open@@ALSA_0.9`.  The [export check](check-exports.awk) confirmed indirect `memchr` and a four-byte stack guard.  The sole preload, libsystrim.so.3, exported neither snd_pcm_open nor any hook import.
+On this TV, restarting audiooutputd also restarted audiod.  LG lost USB recognition after the restart.  Reconnecting the dongle restored recognition, and a manual eARC/USB switch prompted the next open after endpoint approval.  One restoration returned normal SC9S eARC playback at its previous volume of 7.  The stock command and preload were verified, both services were active, and the temporary override, mapping and files were gone.
 
-The trial hook with SHA-256 `02f65a4183bdf31cfc5fb0b4e635a15536c19475416a93e793f9bed6611fd7cb` also passed the live static comparison.  The C3's systemd 255.13 reports the direct command with no semicolon after the final status.  The service ran as root and shared the visible /run mount.  BusyBox added PWD and SHLVL in a clean environment test.  Neither was in the stock process, so the wrapper removes both before exec and preflight rejects a different baseline.  Dynamic binding and the complete post-launch environment remain unverified.
-
-The staged C3 `check` rejected USB Audio while disabled.  After enabling native USB and connecting the A7P, all 11 hashes matched and the check returned `conversionCandidate` for card 2.  audiooutputd owned PCM device 0 in `OPEN` with `no setup`.  Both checks ended with the staging directory removed.  No trial mapping, drop-in or service restart occurred.
-
-## First supervised C3 trial, 2026-12-15
-
-The reviewed hook mapped alongside libsystrim and the temporary override was withdrawn.  Sound Out changed from USB to eARC and the A7P endpoint was closed when sampled.  We ended the trial without testing conversion or audible USB playback.
-
-Only audiooutputd was explicitly restarted.  We missed the reverse dependency `RequiredBy=audiod.service` during the original preflight.  Both PIDs changed on activation and again on restoration.  Both units reported zero automatic restarts.  Stock restoration took one attempt.  We verified the original command and preload, no hook mapping, no trial drop-in and no staging directory.  Sound Out initially reported TV speakers after restoration and later reported eARC.  Treat fallback volume as unverified.
-
-The owner confirmed normal soundbar audio after restoration.  The revised controller blocks this dependency by default and checks again after manager reload.  The previous review inventory is stale.
-
-For a separately approved manual trial only, `check --allow-audiod-restart` and `start --allow-audiod-restart` require exactly that dependency and reject additional or unknown restart relationships on either service.  Both services may restart on activation and restoration.  Keep playback paused and check low gain on speakers, eARC and headset first.  If LG loses the USB output after activation, reconnect the device once and check PCM parameters before listening.  Pause again before restoring and check the fallback output and volume.  No automatic route or volume changes are requested by the script.
-
-## Second supervised C3 trial, 2026-12-15
-
-With explicit approval for both service restarts, the same hook loaded and the temporary override was removed.  Sound Out returned to eARC.  The USB flag remained true and the selected A7P inode still matched, but the native menu entry was greyed out.  The app selected `usb_speaker` while PCM stayed closed across two checks.  Conversion was never reached.  Restoration returned both services to active with the original preload and no trial files.  Sound Out reported TV speakers.
-
-### Audible native playback on the C3, 2026-12-15
-
-After reconnecting, LG selected USB and audiooutputd held the A7P endpoint open without parameters.  After fresh consent and a manual eARC to USB round trip, the same audiooutputd process owned a running stereo stream at 48000 Hz, S24_3LE, MMAP_INTERLEAVED, period 1024 and buffer 16384.  The hook and libsystrim were both mapped.  No copier was running and audiooutputd reported zero automatic restarts.
-
-The listener confirmed clean audio with the headset wheel at maximum and TV volume around 60 or higher.  These are observations only.
-
-One restoration attempt returned both services to active with zero automatic restarts.  We verified the original command and preload, no hook mapping or drop-in, and removal of the trial directory.  The TV reported eARC at volume 7, unmuted.  The listener confirmed normal soundbar playback.  The high USB setting did not carry over in this transition.  Speaker fallback, unplug and reconnect volume still need testing.
+For this paired configuration, `check` and `start` take `--allow-audiod-restart` and verify the dependency on both services.  Pause playback and check low gain on each possible output before activation and restoration.  Everyday reconnect, speaker fallback volume and the current locking implementation still need hardware validation.
 
 ## Runtime loader check
 
 The ARM build produces a small `probe` executable alongside `hook.so`.  The controller's read-only `runtime-check` command opens the running audio service's mapped ALSA library through the kernel.  It compares the device and inode of the probe's actual loader and libc mappings with the corresponding service mappings.  The probe resolves the library and hook in a separate process with immediate symbol binding.  It checks the default versioned PCM and built-in plug entry points without opening a sound device.
 
-A successful probe establishes loader compatibility in that process.  Service environment checks, plug configuration, restart scope and restoration are separate prerequisites for activation.  The controller runs this check before activation.  The supervised trial also checks its reviewed inventory.
+A successful probe establishes loader compatibility in that process.  Service environment checks, plug configuration, restart scope and restoration are separate prerequisites for activation.  The controller runs this check before activation.  The supervised controller compares the staged app files to the reviewed build.  Firmware hashes are no longer used.
 
 ## Supervised trial for review
 
 **Do not run on a TV without separate deployment and restart approval.**  The scope is one foreground session with a direct `/usr/sbin/audiooutputd` command, the original `LD_PRELOAD=/usr/lib/libsystrim.so.3`, no other drop-ins, a known restart policy and sole USB Audio ownership.  Only audiooutputd is explicitly restarted.  Account for systemd dependencies on both activation and rollback.
 
-1. **Host review.**  In a disposable Bookworm workspace, take `first/probe` and `first/hook.so` only after `sh test.sh` succeeds.  Check the exact mapped executable, loader, libc, ALSA, libumi and libsystrim, service command, environment and ALSA configuration.  Mirror the paths listed by `inventory` privately, including the reviewed hook, probe, trial.sh, usb-audio.sh and ua.js under `run/ua-trial`.  Keep `native/` alongside this tree.  From the mirror root run `sh native/trial.sh inventory > reviewed.sha256`.  Require success.  This runs the ELF checks before printing the hashes.  Review the results independently.  The manifest is a trusted operator input, not a signature.  Never generate it from unreviewed TV files or commit the mirror.
-2. **Staging after approval.**  Require a fresh root-owned mode 0700 directory `/run/ua-trial` containing the five reviewed files and reviewed.sha256.  The hook must be executable.  No development tools are needed on the TV.  Keep a second recovery terminal available.  Pause playback and lower the physical headset gain.  Enable LG's native path first, then connect the device.  Reconnect if needed.  Do not use the copier.
-3. **Check.**  The proposed read-only command is `/bin/sh /run/ua-trial/trial.sh check`.  Stop on any failure.  Only a single eligible playback endpoint already open without hardware parameters under audiooutputd qualifies.  The script probes the runtime, verifies mappings and waits out the supported ten-second start window.  Unsupported properties, paths or policies block the trial.
+1. **Host review.**  After the ARM suite passes, put `hook.so`, `probe`, `trial.sh`, `usb-audio.sh` and `ua.js` from that build together.  From this trusted directory run `sha256sum hook.so probe trial.sh usb-audio.sh ua.js > artifacts.sha256`.  Stage that file alongside the artifacts.  The running TV supplies the loader and library evidence.
+2. **Staging after approval.**  Require a fresh root-owned mode 0700 directory `/run/ua-trial` containing the five reviewed files and artifacts.sha256.  The hook must be executable.  No development tools are needed on the TV.  Keep a second recovery terminal available.  Pause playback and lower the physical headset gain.  Enable LG's native path first, then connect the device.  Reconnect if needed.  Do not use the copier.
+3. **Check.**  The proposed read-only command is `/bin/sh /run/ua-trial/trial.sh check`.  Stop on any failure.  Only a single eligible playback endpoint already open without hardware parameters under audiooutputd qualifies.  The script tests lock exclusion and release on the actual session directory, probes the runtime, verifies mappings and waits out the supported ten-second start window.  Unsupported properties, paths or policies block the trial.
 4. **Activate.**  The proposed interactive command is `/bin/sh /run/ua-trial/trial.sh start`.  It repeats preflight, checks the card, ID, inode and positive ua.js decision, and installs only `/run/systemd/system/audiooutputd.service.d/90-ua-trial.conf`.  Review the literal ExecStart in [start](trial.sh).  A single successful ticket removal within 30 seconds with a matching requester directory permits appending the hook.  Otherwise the shell executes the stock command.  The script reloads systemd, requests one audiooutputd restart, withdraws the override and checks the stock command and current mapping separately.  A mapping does not prove redirection or audible playback.
 5. **Restore.**  Press Enter in the foreground session.  Normal exit, failure and caught HUP, INT or TERM use the same cleanup.  If the controller has died, the proposed recovery command is `/bin/sh /run/ua-trial/trial.sh restore`.  After the controller reports that the library is loaded, this command can also restore from another terminal.  Activation and restoration use a directory lock.  It revokes selection and the ticket, removes only a matching override, verifies stock configuration and allows one restoration restart if needed.  Stop on failure.  Verify stock command, environment, original preload, no hook mapping, service health and normal audio before removing only the six staged files and empty directory.
 
@@ -128,18 +103,6 @@ Recheck the new PID, stock command, original preload, absence of hook.so and nor
 
 While the supervised controller waits for Enter, it also checks for app removal every five seconds.  A missing manifest triggers the staged app script's `app_gone` check.  A confirmed removal ends the session through the same stock restoration path.  This works while Sound Out stays unchanged.  The app's existing apply command handles shared owner cleanup.  A future session that runs without the foreground controller will need its own removal notification through the watcher.
 
-
-## C3 native initialization observation
-
-On the OLED65C3PUA (webOS 26, USB Audio 1.2.0), playback was paused.  No shim or copier was active.  Both audio service PIDs stayed unchanged throughout the same boot.
-
-- With LG's output explicitly selected in the app and the A7P attached before enablement, systemprofile changed from false to true.  The app selected `usb_speaker`, but LG's menu entry stayed greyed out and PCM remained closed.  After unplugging, ALSA lost the card while Sound Out still reported USB on two checks six seconds apart.
-- After manually restoring eARC, reconnecting with the flag still true automatically selected USB.  LG's menu entry became selectable.  `audiooutputd` owned card 2 device 0 in `OPEN` with `no setup`.
-- On the second unplug, the card disappeared and Sound Out returned to `external_arc` without user intervention.  The USB flag stayed true.  This verifies the selected route only.  Fallback volume and the role of the app's watcher were not measured.
-- Turning USB Audio off cleared the saved output preference and RAM mount.  With the dongle absent, the flag went from false to true on enablement while eARC remained selected.  Attaching the A7P then automatically selected `usb_speaker`.  Again, `audiooutputd` owned the endpoint in `OPEN` with `no setup`.
-- After the final unplug and Off, Sound Out was back on `external_arc`, the USB flag was false and both the A7P and RAM mount were absent.  This last check cannot distinguish unplug fallback from Off restoring the route.
-
-On this C3, enabling first or reconnecting afterwards was sufficient to open the endpoint without a service restart.  The underlying cause remains uncertain.  Neither run established successful format negotiation or audible playback.
 
 ## Hardware review checklist
 

@@ -1185,8 +1185,9 @@ systemctl() {
     esac
 }
 preflight() { check_restart_scope; [ "$scenario" != blocked ]; }
-exec 9<.
-flock -x 9
+if [ "$scenario" = artifacts ]; then verify_artifacts; exit; fi
+if [ "$scenario" = fake_lock ]; then flock() { return 0; }; fi
+lock_session start
 if [ "$scenario" = retry ]; then cd request; restore; exit; fi
 start
 TEST
@@ -1205,6 +1206,17 @@ TEST
         echo 'no setup' > "$_card/pcm0p/sub0/hw_params"
     }
     _open
+    # Only our staged build artifacts belong in the checksum file.
+    cp "$ROOT/native/trial.sh" "$T/trial.sh"
+    touch "$T/hook.so" "$T/probe"
+    (cd "$T" && sha256sum hook.so probe trial.sh usb-audio.sh ua.js > artifacts.sha256)
+    check "app build checksums verified without firmware list" _trial artifacts
+    echo changed >> "$T/hook.so"
+    if _trial artifacts; then check "changed staged hook refused" false; fi
+    check "changed artifact explained" grep -Fq 'differ from the reviewed build' "$T/result"
+    if _trial fake_lock; then check "nonexclusive lock refused" false; fi
+    check "lock failure explained" grep -Fq 'does not exclude other callers' "$T/result"
+    check "lock failure left service alone" test ! -e "$T/log"
     if _trial native; then check "native refused" false; fi
     check "native reason" grep -Fq 'Playback classification is nativeSupported.' "$T/result"
     dac_no16
