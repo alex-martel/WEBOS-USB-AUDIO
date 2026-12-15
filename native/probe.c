@@ -3,6 +3,10 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <string.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <sys/auxv.h>
@@ -56,6 +60,20 @@ static int same_mapping(uintptr_t address, const char *service_mapping)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "watch-input")) {
+        struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
+        int ready = poll(&input, 1, 5000);
+        if (ready < 0)
+            return 1;
+        return ready ? 0 : 10;
+    }
+    if (argc == 3 && !strcmp(argv[1], "wake-watch")) {
+        int fd = open(argv[2], O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) || !S_ISFIFO(st.st_mode))
+            return 1;
+        return write(fd, "\n", 1) == 1 ? 0 : 1;
+    }
     if (argc != 3 && argc != 5)
         return 2;
     if (argc == 5 &&

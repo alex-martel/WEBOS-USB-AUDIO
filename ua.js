@@ -286,17 +286,6 @@ if (require.main !== module) { return; }
 
 var a = process.argv.slice(2);
 switch (a[0]) {
-// Foreground trial only.  Enter, EOF or withdrawal ends the wait.  A
-// missing manifest wakes the controller to ask the app's removal check.
-case 'wait-session':
-    process.stdin.once('data', function () { process.exit(0); });
-    process.stdin.once('end', function () { process.exit(0); });
-    process.stdin.resume();
-    setInterval(function () {
-        if (!fs.existsSync(a[2])) { process.exit(0); }
-        if (!fs.existsSync(a[1])) { process.exit(10); }
-    }, 5000);
-    break;
 case 'playback': print([playback(stdin())]); break;
 case 'list': list(); break;
 case 'stock': stock(); break;

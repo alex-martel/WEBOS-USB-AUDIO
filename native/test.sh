@@ -29,6 +29,16 @@ for pass in first second; do
         qemu-arm -L "$PWD/guest" ./check-endpoint
         mv fixture guest/proc/asound
         ln -s guest/proc/asound fixture
+        mkfifo events
+        exec 7<>events
+        timeout_status=0
+        qemu-arm -L "$PWD/guest" ./probe watch-input <&7 || timeout_status=$?
+        test "$timeout_status" = 10
+        qemu-arm -L "$PWD/guest" ./probe wake-watch events
+        qemu-arm -L "$PWD/guest" ./probe watch-input <&7
+        read -r wake_line <&7
+        test -z "$wake_line"
+        exec 7>&-
         qemu-arm -L "$PWD/guest" ./probe ./hook.so "$alsa" "$loader" "$libc"
         if qemu-arm -L "$PWD/guest" ./probe ./hook.so "$alsa" ./hook.so "$libc" 2> rejection; then
             echo 'Probe accepted a mismatched service loader' >&2

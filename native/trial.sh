@@ -1,12 +1,12 @@
 #!/bin/sh
-# Standalone supervised experiment. Never invoked by the app or at boot.
+# Per-boot native compatibility session.  Activation requires explicit consent.
 set -eu
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin
 export PATH
 asound=/proc/asound
 shared=/var/lib/webosbrew/usb-audio
-manifest=/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/appinfo.json
+watch_run=/tmp/usb-audio
 base=/run/ua-trial
 unit=audiooutputd.service
 drop=/run/systemd/system/$unit.d
@@ -110,7 +110,7 @@ runtime_check() {
 # The supervised operator still verifies the files staged from this build.
 # Firmware and LG libraries are checked against the running process instead.
 verify_artifacts() {
-    sums=$(sha256sum hook.so probe trial.sh usb-audio.sh ua.js) || blocked 'Cannot hash the staged application files.'
+    sums=$(sha256sum hook.so probe trial.sh ua.js) || blocked 'Cannot hash the staged application files.'
     approved=$(cat artifacts.sha256) || blocked 'Missing application build checksums.'
     [ -n "$approved" ] && [ "$sums" = "$approved" ] || blocked 'Staged files differ from the reviewed build.'
 }
@@ -224,7 +224,7 @@ restore() {
         rmdir "$drop" || return 1
         rm created-drop || return 1
     fi
-    rm -f attempted override paired app-restore-v1 || return 1
+    rm -f attempted override paired app-restore-v1 watch-ready watch-failed live || return 1
     if [ -d restoring ]; then rmdir restoring || return 1; fi
     cd "$base" && rmdir request
 }
@@ -233,12 +233,6 @@ finish() {
     result=$?
     trap - EXIT
     trap '' INT TERM HUP
-    # Another caller may already have restored and started a new session.
-    # This controller can clean up only the request it originally entered.
-    if [ "${unlocked:-no}" = yes ]; then
-        flock -x 9 || exit 1
-        [ . -ef "$base/request" ] || exit "$result"
-    fi
     if ! restore; then
         echo 'Stock restoration unverified. Stop and inspect the service.' >&2
         exit 1
@@ -247,21 +241,25 @@ finish() {
     exit "$result"
 }
 
-# The reviewed app script stays in RAM after uninstall.  Its app_gone
-# check accounts for updates and temporarily unavailable storage.
-wait_session() {
-    while [ . -ef "$base/request" ]; do
-        result=0
-        node "$base/ua.js" wait-session "$manifest" "$base/selection" || result=$?
-        case $result in
-            0) return 0 ;;
-            10) ;;
-            *) return 1 ;;
-        esac
-        [ . -ef "$base/request" ] || return 0
-        owner=$(sh "$base/usb-audio.sh" compat-owner-status </dev/null) || return 1
-        case $owner in gone) return 0 ;; keep) ;; *) return 1 ;; esac
+# Wake the existing Sound Out watcher before touching systemd.  An older
+# watcher ignores the empty line and cannot acknowledge this request.
+watch_attached() {
+    watcher=$(cat watch-ready) || return 1
+    [ "$watcher" = "$(cat "$watch_run/watch.pid")" ] && kill -0 "$watcher" 2>/dev/null
+}
+
+watch_ready() {
+    "$base/probe" wake-watch "$watch_run/watch.fifo" || return 1
+    count=0
+    while [ "$count" -lt 3 ]; do
+        if [ -s watch-ready ]; then
+            watch_attached
+            return $?
+        fi
+        sleep 1
+        count=$((count + 1))
     done
+    return 1
 }
 
 start() {
@@ -277,6 +275,7 @@ start() {
     trap finish EXIT
     trap 'exit 1' INT TERM HUP
     : > app-restore-v1
+    watch_ready || blocked 'The installed USB Audio watcher cannot supervise this session.'
     check_owner
     stock_unit || blocked 'The stock service changed during confirmation.'
     read -r now _ < /proc/uptime
@@ -312,17 +311,20 @@ UNIT
         systemctl is-active --quiet audiod.service
         echo 'If LG does not show the USB output, reconnect the headset once.'
     fi
-    # Other callers may restore once the one-use override has been withdrawn.
-    # Keep the directory descriptor open so the foreground exit can serialize.
-    unlocked=yes
-    flock -u 9
-    echo 'Library loaded.  Press Enter to restore stock audio.'
-    wait_session
+    watch_attached || blocked 'The USB Audio watcher exited during activation.'
+    : > live
+    trap - EXIT HUP INT TERM
+    echo 'Library loaded.  Use the Sound tab to turn compatibility off.'
 }
 
 lock_session() {
     command -v flock >/dev/null 2>&1 || blocked 'This TV lacks flock for safe activation and restoration.'
     exec 9<.
+    if [ "$1" = restore ] && [ -f request/live ]; then
+        # The watcher may request Off as the successful activation exits.
+        flock -x 9 || blocked 'Cannot acquire the restoration lock.'
+        return 0
+    fi
     flock -n -x 9 || blocked 'Cannot acquire the session lock.  Another action may be running.'
     if [ "$1" != restore ]; then
         # A second open of the same directory must contend with the first.
@@ -361,7 +363,7 @@ if [ "$1" = runtime-check ]; then
     exit
 fi
 # Keep activation and restoration mutually exclusive, including when the
-# app and the foreground terminal both request Off.  Kernel releases the
+# app and the watcher both request Off.  The kernel releases the
 # lock if the controller exits unexpectedly.
 lock_session "$1"
 if [ "$1" = check ]; then

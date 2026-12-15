@@ -743,6 +743,18 @@ watch_stop() {
     return 0
 }
 
+# Wait for the next Sound Out line.  Return 10 on idle timeout so the
+# existing watcher can recheck removal without reopening its subscription.
+compat_watch_input() {
+    compat_file probe || return 1
+    if [ ! -f "$COMPAT_DIR/request/watch-ready" ]; then
+        "$COMPAT_DIR/probe" watch-input </dev/null || return 1
+        printf '%s\n' "$$" > "$COMPAT_DIR/request/watch-ready" || return 1
+    fi
+    if [ -f "$COMPAT_DIR/request/live" ] && app_gone "$APP_ID"; then return 1; fi
+    "$COMPAT_DIR/probe" watch-input
+}
+
 cmd_watch() {
     secure_run
     watch_pid >/dev/null && return 0
@@ -755,7 +767,21 @@ cmd_watch() {
         "$LUNA" -i "$SET/getSystemSettings" '{"category":"sound","keys":["soundOutput"],"subscribe":true}' < /dev/null > "$RUN/watch.fifo" 2>/dev/null &
         echo $! > "$RUN/watch.lpid"
         _wst=$(now)
-        while read -r _wline; do
+        while :; do
+            if [ -f "$COMPAT_DIR/request/app-restore-v1" ] &&
+               [ ! -f "$COMPAT_DIR/request/watch-failed" ]; then
+                _ready=0
+                compat_watch_input || _ready=$?
+                case $_ready in
+                    0) ;;
+                    10) continue ;;
+                    *) if ! compat_restore; then
+                           if compat_file trial.sh; then : > "$COMPAT_DIR/request/watch-failed"; fi
+                           last "Stock audio service restoration is incomplete."
+                       fi ;;
+                esac
+            fi
+            read -r _wline || break
             _wn=$(printf '%s' "$_wline" | sed -n 's/.*"soundOutput"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
             [ -n "$_wn" ] || continue
             # The first answer is where it is now, not a change
@@ -768,6 +794,9 @@ cmd_watch() {
         [ "$(cat "$WATCH_PID" 2>/dev/null)" = $$ ] || break
         sleep "${UA_WATCH_RETRY:-5}"
     done
+    if [ -f "$COMPAT_DIR/request/live" ] && [ ! -f "$COMPAT_DIR/request/watch-failed" ]; then
+        compat_restore || last "Stock audio service restoration is incomplete."
+    fi
     [ "$(cat "$WATCH_PID" 2>/dev/null)" = $$ ] && rm -f "$WATCH_PID"
     return 0
 }
@@ -1421,12 +1450,20 @@ copy_why() {
 
 # A supervised session keeps its controller in a private RAM directory.
 # Reuse that version even after an update replaces the shared app script.
+compat_file() {
+    [ ! -L "$COMPAT_DIR" ] && [ "$(stat -c '%u:%a' "$COMPAT_DIR" 2>/dev/null)" = 0:700 ] &&
+    [ -d "$COMPAT_DIR/request" ] && [ ! -L "$COMPAT_DIR/request" ] &&
+    [ "$(stat -c '%u:%a' "$COMPAT_DIR/request" 2>/dev/null)" = 0:700 ] &&
+    [ -f "$COMPAT_DIR/$1" ] && [ ! -L "$COMPAT_DIR/$1" ] || return 1
+    case "$(stat -c '%u:%a' "$COMPAT_DIR/$1" 2>/dev/null)" in
+        0:[0-7][0145][0145]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 compat_restore() {
     [ -d "$COMPAT_DIR/request" ] || return 0
-    _crmode=$(stat -c '%u:%a' "$COMPAT_DIR/trial.sh" 2>/dev/null)
-    case "$_crmode" in 0:[0-7][0145][0145]) ;; *) _crmode='' ;; esac
-    if [ -n "$_crmode" ] && [ -f "$COMPAT_DIR/request/app-restore-v1" ] && [ ! -L "$COMPAT_DIR" ] && [ "$(stat -c '%u:%a' "$COMPAT_DIR" 2>/dev/null)" = 0:700 ] &&
-       [ -f "$COMPAT_DIR/trial.sh" ] && [ ! -L "$COMPAT_DIR/trial.sh" ] &&
+    if [ -f "$COMPAT_DIR/request/app-restore-v1" ] && compat_file trial.sh &&
        sh "$COMPAT_DIR/trial.sh" restore; then
         return 0
     fi
@@ -2116,8 +2153,6 @@ mode
 
 case "${1:-status}" in
     status) if [ "${2:-}" = --json ]; then status_json; else status_text; fi ;;
-    compat-owner-status)
-        if app_gone "$APP_ID"; then printf 'gone\n'; else printf 'keep\n'; fi ;;
     native-output-check) native_output_check ;;
     compat-off) is_root || die "$(why root)"; compat_restore ;;
     check) if [ "${2:-}" = --json ]; then status_json; else cmd_check; fi ;;

@@ -408,13 +408,13 @@ test_compat_cleanup() {
     printf 'app.tivibro.tv\n' >> "$(DATA)/owners"
     _cr="$UA_ROOT/run/ua-trial"
     mkdir -p "$_cr/request" "$T/bin"
-    chmod 700 "$_cr"
+    chmod 700 "$_cr" "$_cr/request"
     : > "$_cr/request/app-restore-v1"
     cat > "$_cr/trial.sh" <<'RESTORE'
 [ "$1" = restore ] || exit 1
 echo restore >> "$UA_ROOT/restores"
 [ -e "$UA_ROOT/refuse" ] && exit 1
-rm "$UA_ROOT/run/ua-trial/request/app-restore-v1"
+rm -f "$UA_ROOT/run/ua-trial/request/app-restore-v1" "$UA_ROOT/run/ua-trial/request/watch-ready" "$UA_ROOT/run/ua-trial/request/live"
 rmdir "$UA_ROOT/run/ua-trial/request"
 RESTORE
     # The fake TV's files belong to the CI user.  Report their actual modes
@@ -422,7 +422,7 @@ RESTORE
     _stat=$(command -v stat)
     cat > "$T/bin/stat" <<STAT
 #!/bin/sh
-case "\$3" in "$_cr"|"$_cr/trial.sh") printf '0:'; exec "$_stat" -c %a "\$3" ;; esac
+case "\$3" in "$_cr"|"$_cr/request"|"$_cr/probe"|"$_cr/trial.sh") printf '0:'; exec "$_stat" -c %a "\$3" ;; esac
 exec "$_stat" "\$@"
 STAT
     chmod 755 "$T/bin/stat"
@@ -435,7 +435,7 @@ STAT
     check "compatibility Off preserved main owner" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
     json
     check "restore action hidden" is "$(field compatSession)" false
-    mkdir "$_cr/request"
+    mkdir -m 700 "$_cr/request"
     : > "$_cr/request/app-restore-v1"
     rm "$UA_ROOT/restores"
     chmod 666 "$_cr/trial.sh"
@@ -457,11 +457,40 @@ STAT
 
     # The cached script must still reach restoration after the app disappears.
     run on --owner org.ohmybahgosh.usbaudio
-    mkdir "$_cr/request"
+    mkdir -m 700 "$_cr/request"
     : > "$_cr/request/app-restore-v1"
     mkdir -p "$UA_ROOT$APPD/app.tivibro.tv"
     echo '{}' > "$UA_ROOT$APPD/app.tivibro.tv/appinfo.json"
+    cat > "$_cr/probe" <<'PROBE'
+#!/bin/sh
+[ "$1" = watch-input ] || exit 1
+exec python3 -c 'import select,sys; sys.exit(0 if select.select([0], [], [], 0.1)[0] else 10)'
+PROBE
+    chmod 700 "$_cr/probe"
+    FAKE_SUB_HOLD=1 $SH "$(DATA)/usb-audio.sh" watch > "$T/watch.out" 2>&1 &
+    _watch=$!
+    _w=0
+    while [ ! -s "$_cr/request/watch-ready" ] && [ "$_w" -lt 50 ]; do sleep 0.1; _w=$((_w + 1)); done
+    check "watcher acknowledged its session" test -s "$_cr/request/watch-ready"
+    : > "$_cr/request/live"
+    if [ -p "$UA_ROOT/tmp/usb-audio/watch.fifo" ]; then
+        printf '{"soundOutput":"external_optical"}\n' > "$UA_ROOT/tmp/usb-audio/watch.fifo"
+    fi
+    _w=0
+    while ! grep -qx external_optical "$(DATA)/prev-output" && [ "$_w" -lt 50 ]; do sleep 0.1; _w=$((_w + 1)); done
+    check "active session preserved Sound Out subscription" grep -qx external_optical "$(DATA)/prev-output"
+    date +%s > "$(DATA)/updating.org.ohmybahgosh.usbaudio"
     rm "$UA_ROOT$APPD/org.ohmybahgosh.usbaudio/appinfo.json"
+    sleep 0.3
+    check "update grace kept live session" test -e "$_cr/request/live"
+    rm "$(DATA)/updating.org.ohmybahgosh.usbaudio"
+    _w=0
+    while [ -d "$_cr/request" ] && [ "$_w" -lt 50 ]; do sleep 0.1; _w=$((_w + 1)); done
+    check "idle Sound Out watcher restored stock" test ! -d "$_cr/request"
+    kill "$_watch" 2>/dev/null
+    wait "$_watch" 2>/dev/null
+    mkdir -m 700 "$_cr/request"
+    : > "$_cr/request/app-restore-v1"
     : > "$UA_ROOT/refuse"
     OUT=$($SH "$(DATA)/usb-audio.sh" apply 2>&1); RC=$?
     check "uninstall failure reported" is "$RC" 1
@@ -1154,12 +1183,12 @@ rmdir() {
 systemctl() {
     case $1 in
         show)
-            if [ "$scenario" = changed ] && [ -f attempted ] && [ "$5" = RequiredBy ]; then
+            if [ "$scenario" = restore_changed ] && [ -f attempted ] && [ "$5" = RequiredBy ]; then
                 echo 'RequiredBy=other.service'
                 return 0
             fi
             case "$scenario:$2:$5" in
-                dependent:audiooutputd.service:RequiredBy|extra:audiooutputd.service:RequiredBy|paired*:audiooutputd.service:RequiredBy) echo 'RequiredBy=audiod.service' ;;
+                dependent:audiooutputd.service:RequiredBy|extra:audiooutputd.service:RequiredBy|paired*:audiooutputd.service:RequiredBy|restore_paired:audiooutputd.service:RequiredBy) echo 'RequiredBy=audiod.service' ;;
                 extra:audiod.service:RequiredBy) echo 'RequiredBy=other.service' ;;
                 unknown:*:BoundBy) return 0 ;;
                 *) echo "$5=" ;;
@@ -1178,17 +1207,19 @@ systemctl() {
                 echo 1 > "$base/state"
                 [ "$scenario" != failed ]
             else
-                [ ! -e "$base/selection" ] && [ "$scenario" != broken ] || return 1
+                [ ! -e "$base/selection" ] && [ "$scenario" != restore_broken ] || return 1
                 echo 0 > "$base/state"
             fi ;;
         *) return 1 ;;
     esac
 }
+watch_ready() { [ "$scenario" != no_watcher ]; }
+watch_attached() { return 0; }
 preflight() { check_restart_scope; [ "$scenario" != blocked ]; }
 if [ "$scenario" = artifacts ]; then verify_artifacts; exit; fi
 if [ "$scenario" = fake_lock ]; then flock() { return 0; }; fi
 lock_session start
-if [ "$scenario" = retry ]; then cd request; restore; exit; fi
+case "$scenario" in retry|restore_*) cd request; restore; exit ;; esac
 start
 TEST
     _card="$UA_ROOT/proc/asound/card2"
@@ -1209,7 +1240,7 @@ TEST
     # Only our staged build artifacts belong in the checksum file.
     cp "$ROOT/native/trial.sh" "$T/trial.sh"
     touch "$T/hook.so" "$T/probe"
-    (cd "$T" && sha256sum hook.so probe trial.sh usb-audio.sh ua.js > artifacts.sha256)
+    (cd "$T" && sha256sum hook.so probe trial.sh ua.js > artifacts.sha256)
     check "app build checksums verified without firmware list" _trial artifacts
     echo changed >> "$T/hook.so"
     if _trial artifacts; then check "changed staged hook refused" false; fi
@@ -1235,7 +1266,12 @@ TEST
     if _trial cancelled; then check "activation requires session consent" false; fi
     check "cancel before service changes" test ! -e "$T/log"
     printf 'allow\n\n' > "$T/enter"
+    if _trial no_watcher; then check "missing watcher rejected" false; fi
+    check "no restart without watcher" test ! -e "$T/log"
     check "supervised trial" _trial ok
+    check "session active after controller exit" is "$(cat "$T/state")" 1
+    check "watcher owns removal after handoff" test -f "$T/request/live"
+    check "separate compatibility Off" _trial retry
     check "stock restored" is "$(cat "$T/state")" 0
     check "removed override" test ! -d "$T/drop"
     if _trial failed; then check "failed activation reported" false; fi
@@ -1243,60 +1279,17 @@ TEST
     check "one restoration per activation" is "$(wc -l < "$T/log" | tr -d ' ')" 4
     check "explicit paired trial" _trial paired --allow-audiod-restart
     check "initial reconnect guidance" grep -Fq 'reconnect the headset once' "$T/result"
+    check "separate paired Off" _trial restore_paired
     check "paired restoration" is "$(cat "$T/state")" 0
-    # Off from a second process while the foreground trial waits for Enter.
-    # A later foreground exit must leave a newer request alone.
-    rm "$T/enter"
-    mkfifo "$T/enter"
-    _trial external &
-    _trial_pid=$!
-    exec 8>"$T/enter"
-    printf 'allow\n' >&8
-    _wait=0
-    while ! grep -Fq 'Library loaded.' "$T/result" && [ "$_wait" -lt 50 ]; do
-        sleep 0.1
-        _wait=$((_wait + 1))
-    done
-    check "foreground waiting" grep -Fq 'Library loaded.' "$T/result"
-    (cd "$T" && scenario=retry $SH ./test.sh start </dev/null)
-    check "external Off restored stock" is "$(cat "$T/state")" 0
-    mkdir "$T/request"
-    echo later > "$T/selection"
-    printf '\n' >&8
-    exec 8>&-
-    wait "$_trial_pid"
-    check "foreground exit preserved later session" is "$(cat "$T/selection")" later
-    rm "$T/selection" "$T/enter"
-    rmdir "$T/request"
-    printf 'allow\n\n' > "$T/enter"
-    # Keep stdin open and Sound Out unchanged.  Removing the app must still
-    # return the process to stock without asking the listener to press Enter.
-    app_install
-    rm "$T/enter"
-    mkfifo "$T/enter"
-    _trial uninstall &
-    _trial_pid=$!
-    exec 8>"$T/enter"
-    printf 'allow\n' >&8
-    rm "$UA_ROOT$APPD/org.ohmybahgosh.usbaudio/appinfo.json"
-    _wait=0
-    while kill -0 "$_trial_pid" 2>/dev/null && [ "$_wait" -lt 100 ]; do
-        sleep 0.1
-        _wait=$((_wait + 1))
-    done
-    check "uninstall ended supervised session" test "$_wait" -lt 100
-    exec 8>&-
-    wait "$_trial_pid"
-    check "uninstall restored stock without Sound Out event" is "$(cat "$T/state")" 0
-    rm "$T/enter"
-    printf 'allow\n\n' > "$T/enter"
-    if _trial changed; then check "changed restart scope refused" false; fi
+    check "activation before changed scope" _trial ok
+    if _trial restore_changed; then check "changed restart scope refused" false; fi
     check "restoration revoked selection" test ! -e "$T/selection"
     check "blocked before restoration restart" test ! -d "$T/request/restoring"
     check "restore after dependency removed" _trial retry
-    if _trial broken; then check "failed restoration reported" false; fi
+    check "activation before failed restore" _trial ok
+    if _trial restore_broken; then check "failed restoration reported" false; fi
     if _trial retry; then check "second attempt blocked" false; fi
-    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 14
+    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 10
 }
 test_on_picks_copy_without_16bit() {
     feeds_c2
