@@ -2,7 +2,7 @@
 
 Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En inglés: [CHANGELOG.md](../CHANGELOG.md).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-15
 
 ### Added
 
