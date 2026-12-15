@@ -649,6 +649,9 @@
     // The script's messages after an action (and a start's result, in Last
     // start), line by line.  "  - " starts a reason in a list.
     var esScript = [
+        [/^Speakers \+ USB is selected or running\.  USB only also uses Speakers \+ USB\.$/, 'Altavoces + USB está seleccionado o en uso.  Solo USB también usa Altavoces + USB.'],
+        [/^Turn on LG's USB output first\.$/, 'Activa primero la salida USB de LG.'],
+        [/^LG's USB output is enabled\.$/, 'La salida USB de LG está activada.'],
         [/^(.+) doesn't take 16-bit sound \((.+)\), and LG's USB output only sends 16-bit\.$/, '$1 no acepta sonido de 16 bits ($2), y la salida USB de LG solo envía 16 bits.'],
         [/^(\s*- )?It isn't running as root\.  Root through the Homebrew Channel is needed\.$/, '$1No se está ejecutando como root.  Hace falta root a través del Homebrew Channel.'],
         [/^(\s*- )?This TV has no node, which it needs to read and write configd's settings safely\.$/, '$1Este televisor no tiene node, que hace falta para leer y escribir los ajustes de configd con seguridad.'],
@@ -724,6 +727,9 @@
     ];
 
     var ruScript = [
+        [/^Speakers \+ USB is selected or running\.  USB only also uses Speakers \+ USB\.$/, 'Режим «Динамики + USB» выбран или уже работает.  «Только USB» также использует этот режим.'],
+        [/^Turn on LG's USB output first\.$/, 'Сначала включите USB-выход LG.'],
+        [/^LG's USB output is enabled\.$/, 'USB-выход LG включён.'],
         [/^(.+) doesn't take 16-bit sound \((.+)\), and LG's USB output only sends 16-bit\.$/, '$1 не принимает 16-битный звук ($2), а USB-выход LG отправляет только 16 бит.'],
         [/^(\s*- )?It isn't running as root\.  Root through the Homebrew Channel is needed\.$/, '$1Работает не от root.  Нужен root через Homebrew Channel.'],
         [/^(\s*- )?This TV has no node, which it needs to read and write configd's settings safely\.$/, '$1На этом телевизоре нет node, а он нужен, чтобы безопасно читать и менять настройки configd.'],

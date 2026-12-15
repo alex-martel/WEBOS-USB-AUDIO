@@ -1575,6 +1575,24 @@ cmd_output() {
 
 # ------------------------------------------------------------- commands
 
+# Read-only input to the compatibility preflight.  Keep this separate from
+# cmd_on: auto selection can start Speakers + USB for a device without S16.
+native_output_check() {
+    if copying || copy_pid >/dev/null; then
+        say "Speakers + USB is selected or running.  USB only also uses Speakers + USB."
+        return 1
+    fi
+    if ! check_all; then
+        printf '%s\n' "$FAILS" | while read -r _f; do why "$_f"; done
+        return 1
+    fi
+    if ! has_line "$LIVE" "$FLAG"; then
+        say "Turn on LG's USB output first."
+        return 1
+    fi
+    say "LG's USB output is enabled."
+}
+
 cmd_check() {
     if check_all; then
         if has_line "$STOCK" "$FLAG"; then
@@ -2071,6 +2089,7 @@ mode
 
 case "${1:-status}" in
     status) if [ "${2:-}" = --json ]; then status_json; else status_text; fi ;;
+    native-output-check) native_output_check ;;
     check) if [ "${2:-}" = --json ]; then status_json; else cmd_check; fi ;;
     on) cmd_on "$_owner" ;;
     off) cmd_off "$_owner" ;;

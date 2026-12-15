@@ -14,6 +14,7 @@ libc.so.6 fstat@GLIBC_2.33
 libc.so.6 fstatat@GLIBC_2.33
 libc.so.6 memchr@GLIBC_2.4
 libc.so.6 memcmp@GLIBC_2.4
+libc.so.6 memcpy@GLIBC_2.4
 libc.so.6 open@GLIBC_2.4
 libc.so.6 openat@GLIBC_2.4
 libc.so.6 read@GLIBC_2.4

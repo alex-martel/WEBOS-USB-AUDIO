@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define STREAM "Playback:\n  Interface 1\n    Altset 1\n    Format: S24_3LE\n    Channels: 2\n    Rates: 48000\n"
 #define CARDS " 0 [TV ]: lg - speaker\n 2 [DAC  ]: USB-Audio - Test device\n"
 static unsigned checks;
 static bool replace_card;
@@ -111,10 +112,14 @@ int main(void)
     assert(mkdir("card2", 0700) == 0);
     put("cards", CARDS);
     put("card2/id", "DAC\n");
-    put("card2/stream0", "Playback:\n");
+    put("card2/stream0", STREAM);
     check(dir, &selected, false);
     assert(mkdir("card2/pcm0p", 0700) == 0);
     assert(mkdir("card2/pcm0c", 0700) == 0);
+    check(dir, &selected, true);
+    put("card2/stream0", STREAM "    Altset 2\n    Format: S16_LE\n    Channels: 2\n    Rates: 48000\n");
+    check(dir, &selected, false);
+    put("card2/stream0", STREAM "Capture:\n    Format: S16_LE\n");
     check(dir, &selected, true);
     check(dir, NULL, false);
     selected.enabled_for_endpoint = false;
@@ -160,12 +165,22 @@ int main(void)
     check(dir, &selected, false);
     put("cards", CARDS);
     check(dir, &selected, true);
+    char extra[32];
+    for (unsigned i = 0; i < 65; ++i) {
+        snprintf(extra, sizeof(extra), "card2/extra%u", i);
+        put(extra, "");
+    }
+    check(dir, &selected, false);
+    for (unsigned i = 0; i < 65; ++i) {
+        snprintf(extra, sizeof(extra), "card2/extra%u", i);
+        assert(unlink(extra) == 0);
+    }
     assert(rename("card2", "removed") == 0);
     check(dir, &selected, false);
     assert(rename("removed", "card2") == 0);
     assert(mkdir("replacement", 0700) == 0);
     put("replacement/id", "DAC\n");
-    put("replacement/stream0", "Playback:\n");
+    put("replacement/stream0", STREAM);
     assert(mkdir("replacement/pcm0p", 0700) == 0);
     replace_card = true;
     check(dir, &selected, false);

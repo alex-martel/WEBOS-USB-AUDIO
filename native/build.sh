@@ -10,6 +10,7 @@ compile() {
         -Wl,-z,relro,-z,now,-z,noexecstack,-z,defs,-z,text "$@"
 }
 
+compile -fPIE -pie -o probe probe.c -ldl
 compile -fPIE -pie -o loader tests/loader.c -ldl
 compile -fPIE -pie -Wl,--wrap=read -o check-endpoint endpoint.c tests/endpoint.c
 

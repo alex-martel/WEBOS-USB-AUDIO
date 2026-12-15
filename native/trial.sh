@@ -75,15 +75,44 @@ running() {
     ' "/proc/$pid/maps" && [ "$pid" = "$(prop MainPID)" ]
 }
 
+# Return a kernel reference to the mapped object, even if the installation
+# has since replaced its pathname.  Reject multiple matching objects.
+mapped_file() {
+    range=$(UA_MAP_PATTERN=$1 awk '
+        $6 ~ ENVIRON["UA_MAP_PATTERN"] {
+            if (NF != 6 || (range && (dev != $4 || inode != $5))) invalid=1
+            if (!range) {range=$1; dev=$4; inode=$5}
+        }
+        END {if (!range || invalid) exit 1; print range}
+    ' "/proc/$pid/maps") || return 1
+    entry=/proc/$pid/map_files/$range
+    [ -f "$entry" ] || return 1
+    printf '%s\n' "$entry"
+}
+
+# Read-only loader check.  Use the ALSA object backing the running service,
+# including when its filename differs from the build image.
+runtime_check() {
+    pid=$(prop MainPID) || blocked 'Cannot identify audiooutputd.'
+    case $pid in ''|0|1|*[!0-9]*) blocked 'audiooutputd is not running.' ;; esac
+    [ / -ef "/proc/$pid/root" ] && [ /proc/self/ns/mnt -ef "/proc/$pid/ns/mnt" ] ||
+        blocked 'Cannot reproduce the audio service filesystem.'
+    alsa=$(mapped_file '/libasound\.so\.2(\.[0-9]+)*$') || blocked 'Cannot verify the mapped ALSA library.'
+    loader=$(mapped_file '/(ld-linux\.so\.3|ld-[0-9.]+\.so)$') || blocked 'Cannot verify the mapped ARM loader.'
+    libc=$(mapped_file '/(libc\.so\.6|libc-[0-9.]+\.so)$') || blocked 'Cannot verify the mapped C library.'
+    "$base/probe" "$hook" "$alsa" "$loader" "$libc" || blocked 'The loader or ALSA runtime check failed.'
+    [ "$pid" = "$(prop MainPID)" ] || blocked 'audiooutputd changed during the check.'
+}
+
 # Run from the root of a private reviewed mirror on the build host.
 inventory() {
     sha256sum usr/sbin/audiooutputd usr/lib/libc.so.6 usr/lib/ld-linux.so.3 \
         usr/lib/libasound.so.2.0.0 usr/lib/libsystrim.so.3.0.0 usr/lib/libumi.so.1.0.0 \
         usr/share/alsa/alsa.conf etc/asound.conf run/ua-trial/hook.so \
-        run/ua-trial/ua.js run/ua-trial/trial.sh
+        run/ua-trial/ua.js run/ua-trial/trial.sh run/ua-trial/probe
 }
 
-# Compare a host-reviewed set of hashes. Never learn a baseline on the TV.
+# Verify the running service and packaged library before arming a launch.
 preflight() {
     check_restart_scope
     [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] ||
@@ -99,7 +128,7 @@ preflight() {
     unset env_lines
     awk '$1=="Uid:" && $3=="0" {ok=1} END {exit !ok}' "/proc/$pid/status" ||
         blocked 'audiooutputd must run as root for this private trial.'
-    for path in trial.sh hook.so; do
+    for path in trial.sh hook.so probe; do
         [ "$base/$path" -ef "/proc/$pid/root$base/$path" ] ||
             blocked "The service filesystem does not expose $path."
     done
@@ -134,6 +163,9 @@ preflight() {
     approved=$(cat "$base/reviewed.sha256") || blocked 'Missing review inventory.'
     [ -n "$approved" ] && [ "$sums" = "$approved" ] || blocked 'Runtime or trial files differ from the review inventory.'
     cd "$base"
+    checked_pid=$pid
+    runtime_check
+    [ "$pid" = "$checked_pid" ] || blocked 'Service changed during preflight.'
 }
 
 select_endpoint() {
@@ -177,16 +209,24 @@ restore() {
     rm -f "$base/selection" || return 1
     disarm || return 1
     if [ -e attempted ] && ! running "$stock" 0; then
+        # Recovery can run in a fresh shell.  Use the original consent and
+        # recheck the manager before issuing a second restart job.
+        allow_audiod=no
+        if [ -f paired ]; then allow_audiod=yes; fi
+        (check_restart_scope) || return 1
         mkdir restoring || return 1
         systemctl restart "$unit" || return 1
         sleep 1
         running "$stock" 0 || return 1
     fi
+    if [ -f paired ] && [ -e attempted ]; then
+        systemctl is-active --quiet audiod.service || return 1
+    fi
     if [ -e created-drop ]; then
         rmdir "$drop" || return 1
         rm created-drop || return 1
     fi
-    rm -f attempted override || return 1
+    rm -f attempted override paired || return 1
     if [ -d restoring ]; then rmdir restoring || return 1; fi
     cd "$base" && rmdir request
 }
@@ -229,7 +269,7 @@ EOF
 }
 
 start() {
-    echo 'Checking stock service and reviewed files before activation.'
+    echo 'Checking the stock service and runtime libraries before activation.'
     preflight
     echo 'Checking the USB playback endpoint.'
     decision=$(select_endpoint)
@@ -258,6 +298,7 @@ UNIT
     if [ "$allow_audiod" = no ]; then
         printf '%s\n' "$decision" > "$base/selection"
     fi
+    if [ "$allow_audiod" = yes ]; then : > paired; fi
     : > attempted
     mkdir ticket
     systemctl restart "$unit"
@@ -291,13 +332,17 @@ case ${1:-} in
             ../usr/lib/libc.so.6 ../usr/lib/ld-linux.so.3 ../usr/lib/libasound.so.2.0.0) >&2
         inventory
         exit ;;
-    check|start|restore) ;;
-    *) echo 'Usage: trial.sh check|start|restore' >&2; exit 2 ;;
+    runtime-check|check|start|restore) ;;
+    *) echo 'Usage: trial.sh runtime-check|check|start|restore' >&2; exit 2 ;;
 esac
 [ "$(id -u)" = 0 ] || blocked 'Root required.'
 [ ! -L "$base" ] && [ "$(stat -c '%u:%a' "$base")" = 0:700 ] ||
     blocked 'Expected a private root-owned mode 0700 trial directory.'
 cd "$base"
+if [ "$1" = runtime-check ]; then
+    runtime_check
+    exit
+fi
 if [ "$1" = check ]; then
     preflight
     select_endpoint

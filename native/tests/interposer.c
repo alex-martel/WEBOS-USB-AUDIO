@@ -63,6 +63,9 @@ int main(int argc, char **argv)
     assert(rename("fixture/card2", "fixture/current") == 0);
     assert(rename("fixture/old", "fixture/card2") == 0);
     check("hw:2,0", play, "hw:2,0", 0);
+    FILE *session = fopen("guest/run/ua-trial/selection", "w");
+    assert(session && fputs("session\n", session) >= 0 && fclose(session) == 0);
+    check("hw:2,0", play, target, 0);
     assert(rename("fixture/card2", "fixture/old") == 0);
     assert(rename("fixture/current", "fixture/card2") == 0);
     pthread_t a, b;

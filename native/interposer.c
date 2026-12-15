@@ -23,7 +23,7 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t stream, int
         char record[64];
         int dir = ua_selection(&ep, record);
         if (dir >= 0) {
-            ep.single_stable_usb = ua_confirm_endpoint(dir, &ep);
+            ep.single_stable_usb = ua_matches_card(name, &ep) && ua_confirm_endpoint(dir, &ep);
             close(dir);
             if (ua_should_use_plughw(name, stream, &ep)) {
                 int n = snprintf(target, sizeof(target), "plughw:CARD=%s,DEV=0", ep.id);

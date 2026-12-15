@@ -13,7 +13,7 @@ loader=/usr/arm-linux-gnueabi/lib/ld-linux.so.3
 alsa=/opt/alsa/usr/lib/arm-linux-gnueabi/libasound.so.2
 for pass in first second; do
     mkdir "$pass"
-    cp -R trial.sh build.sh endpoint.c endpoint.h exports.map interposer.c tests "$pass/"
+    cp -R trial.sh build.sh probe.c endpoint.c endpoint.h exports.map interposer.c tests "$pass/"
     (
         cd "$pass"
         sh build.sh
@@ -29,6 +29,22 @@ for pass in first second; do
         qemu-arm -L "$PWD/guest" ./check-endpoint
         mv fixture guest/proc/asound
         ln -s guest/proc/asound fixture
+        qemu-arm -L "$PWD/guest" ./probe ./hook.so "$alsa" "$loader" "$libc"
+        if qemu-arm -L "$PWD/guest" ./probe ./hook.so "$alsa" ./hook.so "$libc" 2> rejection; then
+            echo 'Probe accepted a mismatched service loader' >&2
+            exit 1
+        fi
+        grep -Fq 'loaders or C libraries differ' rejection
+        if qemu-arm -L "$PWD/guest" ./probe ./hook.so ./no-plug.so 2> rejection; then
+            echo 'Probe accepted ALSA without plug support' >&2
+            exit 1
+        fi
+        grep -Fq '_snd_pcm_plug_open' rejection
+        if qemu-arm -L "$PWD/guest" ./probe ./missing.so "$alsa" 2> rejection; then
+            echo 'Probe accepted a missing hook' >&2
+            exit 1
+        fi
+        grep -Fq './missing.so' rejection
         sh ../check-elf.sh disabled.so disabled "$libc" "$loader" "$alsa"
         # The C3 libc exposes memchr as a GNU indirect function.  Exercise
         # that static inventory without executing or distributing LG code.

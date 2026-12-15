@@ -318,6 +318,7 @@ sh usb-audio.sh test           # a 3 second tone (test left, test right)
 sh usb-audio.sh report         # a short report for asking for help
 sh usb-audio.sh update-check   # a newer release?  update-install gets it
 sh usb-audio.sh changes        # what changed in this version
+sh usb-audio.sh native-output-check  # check whether LG's native output is enabled and the audio copier is off
 sh usb-audio.sh output copy    # speakers + USB (output lg: LG's USB output); switches now when it's on
 sh usb-audio.sh find-feed      # with something playing: which of the TV's sound feeds to copy
 sh usb-audio.sh volume 40      # speakers + USB: the USB device's volume, kept for that device
