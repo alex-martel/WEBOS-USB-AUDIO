@@ -304,7 +304,7 @@ The full survey, and how it was done, is in [docs/firmware-audit.md](docs/firmwa
 
 If you turned it on over SSH without the app, run `sh usb-audio.sh off` before deleting the script.
 
-During a supervised native compatibility trial, **Turn off native USB compatibility** in the Sound tab restores the stock audio service and leaves USB Audio enabled.  Turning USB Audio itself off restores the stock audio service before releasing USB Audio's claim.  Speakers + USB starts only after restoration succeeds.  USB Audio also requests restoration before its own update or replacement of the shared startup script.  The experimental library is still enabled from the supervised controller.
+During a supervised native compatibility trial, **Turn off native USB compatibility** in the Sound tab restores the stock audio service and leaves USB Audio enabled.  Turning USB Audio itself off restores the stock audio service before releasing USB Audio's claim.  Speakers + USB starts only after restoration succeeds.  USB Audio also requests restoration before its own update or replacement of the shared startup script.  The foreground controller also restores stock audio if it confirms the app was uninstalled, even when Sound Out stays unchanged.
 
 ## Over SSH
 

@@ -1116,11 +1116,12 @@ test_native_output_check() {
 test_manual_trial() {
     # Exercise the standalone functions with fake paths and no service manager.
     usb_dac
-    cp "$ROOT/ua.js" "$T/"
+    cp "$ROOT/ua.js" "$ROOT/usb-audio.sh" "$T/"
     sed '/^# Manual entry point/,$d' "$ROOT/native/trial.sh" > "$T/test.sh"
     cat >> "$T/test.sh" <<'TEST'
 base=$PWD
 asound=$UA_ROOT/proc/asound
+manifest=$UA_ROOT/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/appinfo.json
 shared=$base/shared
 mkdir -p "$shared"
 echo org.ohmybahgosh.usbaudio > "$shared/owners"
@@ -1256,13 +1257,34 @@ TEST
     rm "$T/selection" "$T/enter"
     rmdir "$T/request"
     printf 'allow\n\n' > "$T/enter"
+    # Keep stdin open and Sound Out unchanged.  Removing the app must still
+    # return the process to stock without asking the listener to press Enter.
+    app_install
+    rm "$T/enter"
+    mkfifo "$T/enter"
+    _trial uninstall &
+    _trial_pid=$!
+    exec 8>"$T/enter"
+    printf 'allow\n' >&8
+    rm "$UA_ROOT$APPD/org.ohmybahgosh.usbaudio/appinfo.json"
+    _wait=0
+    while kill -0 "$_trial_pid" 2>/dev/null && [ "$_wait" -lt 100 ]; do
+        sleep 0.1
+        _wait=$((_wait + 1))
+    done
+    check "uninstall ended supervised session" test "$_wait" -lt 100
+    exec 8>&-
+    wait "$_trial_pid"
+    check "uninstall restored stock without Sound Out event" is "$(cat "$T/state")" 0
+    rm "$T/enter"
+    printf 'allow\n\n' > "$T/enter"
     if _trial changed; then check "changed restart scope refused" false; fi
     check "restoration revoked selection" test ! -e "$T/selection"
     check "blocked before restoration restart" test ! -d "$T/request/restoring"
     check "restore after dependency removed" _trial retry
     if _trial broken; then check "failed restoration reported" false; fi
     if _trial retry; then check "second attempt blocked" false; fi
-    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 12
+    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 14
 }
 test_on_picks_copy_without_16bit() {
     feeds_c2

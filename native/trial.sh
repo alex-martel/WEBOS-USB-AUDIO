@@ -6,6 +6,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin
 export PATH
 asound=/proc/asound
 shared=/var/lib/webosbrew/usb-audio
+manifest=/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/appinfo.json
 base=/run/ua-trial
 unit=audiooutputd.service
 drop=/run/systemd/system/$unit.d
@@ -110,7 +111,7 @@ inventory() {
     sha256sum usr/sbin/audiooutputd usr/lib/libc.so.6 usr/lib/ld-linux.so.3 \
         usr/lib/libasound.so.2.0.0 usr/lib/libsystrim.so.3.0.0 usr/lib/libumi.so.1.0.0 \
         usr/share/alsa/alsa.conf etc/asound.conf run/ua-trial/hook.so \
-        run/ua-trial/ua.js run/ua-trial/trial.sh run/ua-trial/probe
+        run/ua-trial/ua.js run/ua-trial/trial.sh run/ua-trial/probe run/ua-trial/usb-audio.sh
 }
 
 # Verify the running service and packaged library before arming a launch.
@@ -255,6 +256,23 @@ finish() {
     exit "$result"
 }
 
+# The reviewed app script stays in RAM after uninstall.  Its app_gone
+# check accounts for updates and temporarily unavailable storage.
+wait_session() {
+    while [ . -ef "$base/request" ]; do
+        result=0
+        node "$base/ua.js" wait-session "$manifest" "$base/selection" || result=$?
+        case $result in
+            0) return 0 ;;
+            10) ;;
+            *) return 1 ;;
+        esac
+        [ . -ef "$base/request" ] || return 0
+        owner=$(sh "$base/usb-audio.sh" compat-owner-status </dev/null) || return 1
+        case $owner in gone) return 0 ;; keep) ;; *) return 1 ;; esac
+    done
+}
+
 start() {
     echo 'Checking the stock service and runtime libraries before activation.'
     preflight
@@ -308,7 +326,7 @@ UNIT
     unlocked=yes
     flock -u 9
     echo 'Library loaded.  Press Enter to restore stock audio.'
-    read -r _
+    wait_session
 }
 
 allow_audiod=no

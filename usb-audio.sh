@@ -2116,6 +2116,8 @@ mode
 
 case "${1:-status}" in
     status) if [ "${2:-}" = --json ]; then status_json; else status_text; fi ;;
+    compat-owner-status)
+        if app_gone "$APP_ID"; then printf 'gone\n'; else printf 'keep\n'; fi ;;
     native-output-check) native_output_check ;;
     compat-off) is_root || die "$(why root)"; compat_restore ;;
     check) if [ "${2:-}" = --json ]; then status_json; else cmd_check; fi ;;
