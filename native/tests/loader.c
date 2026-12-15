@@ -1,29 +1,26 @@
-// Baseline for the isolated failure tests.  No hook may be active.
+// Observe what reached the ARM child, independently of the ticket decision.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "hang")) {
-        puts("waiting");
-        fflush(stdout);
+    const char *preload = getenv("LD_PRELOAD");
+    const char *marker = getenv("UA_TEST_MARKER");
+    if (argc != 3 || strcmp(argv[0], "./loader") ||
+        strcmp(argv[1], "two words") || strcmp(argv[2], "") ||
+        !marker || strcmp(marker, "keep this") || !preload ||
+        !dlsym(RTLD_DEFAULT, "cos")) return 1;
+
+    int trial = dlsym(RTLD_DEFAULT, "snd_pcm_open") != NULL;
+    if (strcmp(preload, trial ? "./companion.so:./hook.so" : "./companion.so"))
+        return 1; // Includes a loader silently ignoring a missing trial library.
+    puts(trial ? "trial" : "stock");
+    fflush(stdout);
+    if (trial && getenv("UA_TEST_HANG"))
         for (;;) pause();
-    }
-    if (argc == 2 && !strcmp(argv[1], "skip")) {
-        // No trial library is supplied.  A live process alone is insufficient.
-        if (dlsym(RTLD_DEFAULT, "snd_pcm_open")) return 1;
-        puts("unmapped");
-        return 0;
-    }
-    if (argc != 1 || dlsym(RTLD_DEFAULT, "snd_pcm_open")) return 1;
-    void *handle = dlopen("./companion.so", RTLD_NOW | RTLD_LOCAL);
-    if (!handle) {
-        fprintf(stderr, "%s\n", dlerror());
-        return 1;
-    }
-    if (!dlsym(handle, "cos") || dlsym(handle, "snd_pcm_open")) return 1;
-    return dlclose(handle) != 0;
+    return 0;
 }

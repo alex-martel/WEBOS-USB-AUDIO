@@ -1,79 +1,93 @@
 #!/bin/sh
-# Disposable Linux fixture.  Only fixed test programs in this private directory.
+# Disposable Linux fixture.  Only the emulated ARM child gets the preload.
 set -eu
+umask 077
 mkdir isolated
-cp check-no-alsa loader companion.so isolated/
+cp loader companion.so hook.so check-no-alsa isolated/
 cd isolated
+base=$PWD
+mkdir request
+cd request
+owner=$$
+read -r uptime _ < /proc/uptime
+deadline=$((${uptime%%.*} + 30))
+export UA_TEST_MARKER='keep this'
 
-# The budget is synthetic.  No service manager or UI participates.
-supervise() {
-    scenario=$1
-    remaining=$2
-    : > attempts
-    if [ "$remaining" -lt 2 ]; then
-        rmdir ticket
-        echo blocked
-        return
+# Launch from a different working directory than the requester.  Consume
+# before checking freshness so a rejected request cannot become valid later.
+launch() (
+    cd "$base"
+    preload=./companion.so
+    if rmdir request/ticket 2>/dev/null &&
+        [ request -ef "/proc/$owner/cwd" ] &&
+        read -r now _ < /proc/uptime &&
+        [ "${now%%.*}" -lt "$deadline" ]; then
+        preload=$preload:./hook.so
     fi
-    if rmdir ticket 2>/dev/null; then
-        echo trial >> attempts
-        case $scenario in
-            missing) set -- ./check-no-alsa ;;
-            hang|skip) set -- ./loader "$scenario" ;;
-            *) exit 2 ;;
-        esac
-        status=0
-        timeout -k 1 2 qemu-arm -L /usr/arm-linux-gnueabi "$@" >trial.log 2>&1 || status=$?
-        echo "$status" > trial.status
-    fi
-    echo baseline >> attempts
-    if timeout -k 1 5 qemu-arm -L /usr/arm-linux-gnueabi ./loader 2>baseline.log; then
-        echo baselinePassed
-    else
-        echo recoveryPending
-    fi
-}
+    exec timeout -k 1 3 qemu-arm -L /usr/arm-linux-gnueabi \
+        -E LD_PRELOAD="$preload" ./loader 'two words' ''
+)
 
-check() {
-    supervise "$1" "$2" > result
-    test ! -e ticket
-    grep -qx "$3" result
-    test "$(cat attempts)" = "$4"
-    if [ "$4" = "$both" ]; then
-        status=$(cat trial.status)
-        case $1 in
-            missing)
-                test "$status" = 127
-                grep -Fq 'hook.so: cannot open shared object file' trial.log ;;
-            hang)
-                test "$status" = 124
-                grep -qx waiting trial.log ;;
-            skip)
-                test "$status" = 0
-                grep -qx unmapped trial.log ;;
-        esac
-    fi
-}
-
-both='trial
-baseline'
-for fault in missing hang skip; do
-    # Simulate a UI that exits immediately after requesting the trial.
-    (mkdir ticket)
-    check "$fault" 2 baselinePassed "$both"
-done
-
-# Insufficient simulated capacity must leave the baseline untouched.
+# Two starts compete for a single ticket.  A later restart must stay stock.
 mkdir ticket
-check missing 1 blocked ''
-# Off before launch cancels the ticket.
+launch > first &
+one=$!
+launch > second &
+two=$!
+wait "$one"
+wait "$two"
+test "$(sort first second)" = 'stock
+trial'
+launch > result
+grep -qx stock result
+
+# Expired, wrong working directory, exited requester and explicit cancellation.
+mkdir ticket
+deadline=0 launch > result
+grep -qx stock result
+test ! -e ticket
+mkdir ticket
+cd ..
+launch > request/result
+cd request
+grep -qx stock result
+test ! -e ticket
+true &
+other=$!
+wait "$other"
+mkdir ticket
+owner=$other launch > result
+grep -qx stock result
+test ! -e ticket
 mkdir ticket
 rmdir ticket
-check missing 2 baselinePassed baseline
+launch > result
+grep -qx stock result
 
-# No retry if the baseline itself fails.
-mv companion.so unavailable
+# A hung trial loses its ticket before exec.  The next launch is clean.
 mkdir ticket
-check missing 2 recoveryPending "$both"
+status=0
+UA_TEST_HANG=1 launch > result || status=$?
+test "$status" = 124
+grep -qx trial result
+launch > result
+grep -qx stock result
+
+# Missing preloads can be ignored.  A direct dependency fails before main.
+mv ../hook.so ../unavailable
+mkdir ticket
+if launch > result 2> trial.log; then exit 1; fi
+grep -Fq 'hook.so' trial.log
+test ! -e ticket
+status=0
+(cd ..; qemu-arm -L /usr/arm-linux-gnueabi ./check-no-alsa) 2> missing.log || status=$?
+test "$status" = 127
+grep -Fq 'hook.so: cannot open shared object file' missing.log
+launch > result
+grep -qx stock result
+
+# A failed stock launch must surface without a retry.
+mv ../companion.so ../unavailable-stock
+if launch > result 2> baseline.log; then exit 1; fi
 grep -Fq 'companion.so' baseline.log
-echo 'Isolated ARM recovery checks passed'
+echo 'Isolated ARM ticket and stock launch checks passed'
