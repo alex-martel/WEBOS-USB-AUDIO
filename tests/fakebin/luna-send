@@ -50,6 +50,12 @@ open(db,'w').write(json.dumps(d,indent=4))" "$4" "$UA_ROOT/.live" "$UA_ROOT/var/
         printf '{"subscribed":false,"category":"sound","method":"getSystemSettings","settings":{"soundOutput":"%s"},"returnValue":true}\n' "$(cat "$UA_ROOT/.sound" 2>/dev/null || echo tv_speaker)" ;;
     *setSystemSettings*soundOutput*)
         [ -n "${FAKE_SOUND_FAIL:-}" ] && { echo '{"returnValue":false,"errorText":"busy"}'; exit 0; }
+        # Headphone output without a jack: only webOS 26 has it (.has-headphone),
+        # and LG can put the old output back (.headphone-reverts)
+        case "$4" in *'"soundOutput":"headphone"'*)
+            [ -f "$UA_ROOT/.has-headphone" ] || { echo '{"returnValue":false,"errorText":"There is No matched extended item: soundOutput"}'; exit 0; }
+            [ -f "$UA_ROOT/.headphone-reverts" ] && { echo '{"returnValue":true}'; exit 0; } ;;
+        esac
         printf '%s' "$4" | sed -n 's/.*"soundOutput":"\([^"]*\)".*/\1/p' > "$UA_ROOT/.sound"
         echo '{"returnValue":true}' ;;
     # The Homebrew Channel installing an update; FAKE_INSTALL_FAIL: a bad download

@@ -4,8 +4,13 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 ## [Unreleased]
 
+### Added
+
+- **USB only on webOS 26 keeps the TV's volume.**  Where LG offers headphone output without a jack (webOS 26), USB only now moves Sound Out there: the TV's speakers go quiet, the remote's volume and LG's volume bar keep working, and Follow the TV volume follows them.  The output from before comes back when the device is unplugged or USB only is turned off.  Older TVs, and TVs where a soundbar takes Sound Out back, still use volume 0.  Thanks to akc231 for finding it (#5).
+
 ### Fixed
 
+- **USB volume on DACs with their own volume control.**  The percent was applied to the device's raw volume steps, so on a DAC with about 1 dB per step most of the range was silent (30% was -89 dB on a Topping D10s).  Now it's the same curve as the copier's own volume: 100% is 0 dB and each 10% is 4 dB.  Thanks to akc231 (#5).
 - **Long release notes scroll.**  In the update preview, What's new and long results, ▲ ▼ on the remote (or the pointer's wheel) scroll text that's taller than its box, and a fade shows there's more.  Before, the rest was cut off.
 
 ## [1.2.0] - 2026-12-14

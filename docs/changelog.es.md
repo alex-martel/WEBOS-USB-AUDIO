@@ -4,8 +4,13 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 
 ## [Unreleased]
 
+### Added
+
+- **Solo USB en webOS 26 conserva el volumen del televisor.**  Donde LG ofrece salida de auriculares sin conector (webOS 26), Solo USB ahora pasa la Salida de sonido ahí: los altavoces del televisor se callan, el volumen del mando y la barra de volumen de LG siguen funcionando, y Seguir el volumen del televisor los sigue.  La salida anterior vuelve al desconectar el dispositivo o al desactivar Solo USB.  Los televisores más antiguos, y aquellos donde una barra de sonido recupera la Salida de sonido, siguen usando el volumen 0.  Gracias a akc231 por descubrirlo (#5).
+
 ### Fixed
 
+- **Volumen USB en DAC con control de volumen propio.**  El porcentaje se aplicaba a los pasos de volumen brutos del dispositivo, así que en un DAC con cerca de 1 dB por paso casi todo el rango quedaba en silencio (30% era -89 dB en un Topping D10s).  Ahora es la misma curva que el volumen propio del copiador: 100% es 0 dB y cada 10% son 4 dB.  Gracias a akc231 (#5).
 - **Las notas largas se desplazan.**  En la vista previa de la actualización, en Novedades y en los resultados largos, ▲ ▼ del mando (o la rueda del puntero) desplazan el texto más alto que su recuadro, y un degradado indica que hay más.  Antes, el resto quedaba cortado.
 
 ## [1.2.0] - 2026-12-14

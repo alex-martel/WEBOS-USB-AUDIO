@@ -23,7 +23,7 @@ KERNEL=5.4.268-329.ptl4tv.5
 setup() {
     T=$(mktemp -d "${TMPDIR:-/tmp}/uatest.XXXXXX")
     export PATH="$PATH0"
-    export UA_ROOT="$T/root" UA_FAKE_ROOT=1 UA_WAIT=0 UA_GONE_WAIT=0 UA_NOWATCH=1 UA_UNPLUG_WAIT=0
+    export UA_ROOT="$T/root" UA_FAKE_ROOT=1 UA_WAIT=0 UA_GONE_WAIT=0 UA_NOWATCH=1 UA_UNPLUG_WAIT=0 UA_USBONLY_WAIT=0
     export UA_LUNA="$HERE/fakebin/luna-send" UA_MODPROBE="$HERE/fakebin/modprobe" UA_PAPLAY="$HERE/fakebin/paplay"
     export UA_UNAME="$HERE/fakebin/uname" UA_NYX="$HERE/fakebin/nyx-cmd" UA_NODE="$NODE0"
     export UA_MOUNT="$HERE/fakebin/mount" UA_UMOUNT="$HERE/fakebin/umount" UA_SP_WAIT=0
@@ -1121,7 +1121,7 @@ test_copy_engine_alsaloop() {
     check "through its own ALSA config" grep -q 'tmp/usb-audio/asound.conf' "$UA_ROOT/.alsa-config-used"
     check "hardware volume, no softvol" eval "! grep -q softvol '$UA_ROOT/tmp/usb-audio/asound.conf'"
     check "faded in from 0" eval "audio_log | grep -q 'sset PCM 0%'"
-    check "volume 30%" eval "audio_log | grep -q \"sset PCM 30%\""
+    check "volume 30%" eval "audio_log | grep -q 'sset PCM -- -28.0dB'"
     check "no pipe" eval "! audio_log | grep -q '^aplay'"
     check "state playing" grep -q "playing card=2 feed=0,12 engine=alsaloop format=S16_LE delay=100 channels=stereo volume=hardware follow=off" "$UA_ROOT/tmp/usb-audio/copy.state"
 }
@@ -1204,6 +1204,18 @@ test_copy_find_feed_silent() {
     check "says play something" has "Play something"
     check "nothing saved" eval "! grep -q '^feed=' '$(DATA)/copy.conf' 2>/dev/null"
 }
+test_copy_volume_curve() {
+    old_tv
+    run on
+    usb_dac
+    # Each 10% is 4 dB on a control that reports dB, not 10% of its raw steps
+    run volume 30
+    check "30% is -28 dB" eval "audio_log | grep -q -- 'sset PCM -- -28.0dB'"
+    run volume 90
+    check "90% is -4 dB" eval "audio_log | grep -q -- 'sset PCM -- -4.0dB'"
+    run volume 0
+    check "0% is its lowest" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q ' 0%'"
+}
 test_copy_volume() {
     old_tv
     run on
@@ -1212,7 +1224,7 @@ test_copy_volume() {
     check "exit 0" is "$RC" 0
     check "says 55" has "55%"
     check "saved per device" grep -qx "vol_1b3f_2008=55" "$(DATA)/copy.conf"
-    check "amixer set" eval "audio_log | grep -q 'sset PCM 55%'"
+    check "amixer set" eval "audio_log | grep -q 'sset PCM -- -18.0dB'"
     run set volcap 40
     run volume 90
     check "capped" has "40%"
@@ -1265,8 +1277,8 @@ test_copy_follow_tv() {
     check "volume refused while following" test "$RC" != 0
     FAKE_COPY_SECS=6 copy_run_once
     check "subscribed to master" called "master/getVolume"
-    # 30% is -31.5 dB; 3 TV steps up at 2 dB each is -25.5 dB
-    check "moves in dB from its own level" eval "audio_log | grep -q -- 'sset PCM -- -25.5dB'"
+    # 30% is -28 dB (the nearest step, -28.5); 3 TV steps up at 2 dB each is -22.5 dB
+    check "moves in dB from its own level" eval "audio_log | grep -q -- 'sset PCM -- -22.5dB'"
     check "mute is 0" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q ' 0%'"
     run set followstep 4
     run set followstep 9
@@ -1295,8 +1307,8 @@ test_copy_follow_capped() {
     run set follow on
     run set volcap 60
     FAKE_COPY_SECS=6 copy_run_once
-    check "capped at 60" eval "audio_log | grep -q 'sset PCM 60%'"
-    check "never above" test "$(cat "$UA_ROOT/.mixer-pct")" -le 60
+    check "capped at 60" eval "audio_log | grep -q 'sset PCM -- -16.0dB'"
+    check "never above" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q -- '-16.0dB'"
 }
 # The copier, as the app ships it
 with_copier() { export UA_UACOPY="$HERE/fakebin/uacopy"; }
@@ -1436,6 +1448,54 @@ test_usbonly_quiets_and_restores() {
     check "volume back when unplugged" is "$(cat "$UA_ROOT/.tv-volume")" 12
     check "nothing remembered" test ! -f "$(DATA)/usbonly-prev"
 }
+test_usbonly_headphone_on_webos26() {
+    old_tv
+    with_copier
+    : > "$UA_ROOT/.has-headphone"
+    echo external_arc > "$UA_ROOT/.sound"
+    echo 12 > "$UA_ROOT/.tv-volume"
+    run on
+    run set usbonly on
+    usb_dac
+    FAKE_COPY_SECS=3 copy_run_once
+    check "Sound Out headphone" is "$(cat "$UA_ROOT/.sound")" headphone
+    check "TV volume untouched" is "$(cat "$UA_ROOT/.tv-volume")" 12
+    check "remembered" is "$(cat "$(DATA)/usbonly-prev")" "out external_arc"
+    rm -rf "$UA_ROOT/proc/asound/card2"
+    copy_run_once
+    check "back to the soundbar" is "$(cat "$UA_ROOT/.sound")" external_arc
+    check "nothing remembered" test ! -f "$(DATA)/usbonly-prev"
+}
+test_usbonly_headphone_reverted() {
+    old_tv
+    with_copier
+    : > "$UA_ROOT/.has-headphone"
+    : > "$UA_ROOT/.headphone-reverts"
+    echo external_arc > "$UA_ROOT/.sound"
+    echo 12 > "$UA_ROOT/.tv-volume"
+    run on
+    run set usbonly on
+    usb_dac
+    FAKE_COPY_SECS=3 copy_run_once
+    check "Sound Out as LG left it" is "$(cat "$UA_ROOT/.sound")" external_arc
+    check "TV at 0 instead" is "$(cat "$UA_ROOT/.tv-volume")" 0
+    run set usbonly off
+    check "volume back" is "$(cat "$UA_ROOT/.tv-volume")" 12
+}
+test_usbonly_headphone_user_picks_output() {
+    old_tv
+    with_copier
+    : > "$UA_ROOT/.has-headphone"
+    echo external_arc > "$UA_ROOT/.sound"
+    run on
+    run set usbonly on
+    usb_dac
+    FAKE_COPY_SECS=3 copy_run_once
+    # the user picks TV Speaker in the menu: that stays
+    echo tv_speaker > "$UA_ROOT/.sound"
+    run set usbonly off
+    check "the user's choice stays" is "$(cat "$UA_ROOT/.sound")" tv_speaker
+}
 test_usbonly_keeps_a_new_volume() {
     old_tv
     with_copier
@@ -1478,7 +1538,7 @@ test_usbonly_follow_keeps_level() {
     FAKE_COPY_SECS=6 copy_run_once
     # the copier starts the device at 0 and ramps up: only the last one counts
     check "USB device not dropped" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q 'dB'"
-    check "followed from 12 to 13" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q -- '-29.5dB'"
+    check "followed from 12 to 13" eval "audio_log | grep 'sset PCM' | tail -n 1 | grep -q -- '-26.5dB'"
     check "not pulled down by the 0" eval "! audio_log | grep -q 'sset PCM -- -[4-9][0-9]'"
 }
 test_copy_heals() {
@@ -1552,7 +1612,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
     copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
-    copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
+    copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_curve copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_headphone_on_webos26 usbonly_headphone_reverted usbonly_headphone_user_picks_output usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done
 
