@@ -22,6 +22,11 @@ if [ "${1:-}" = claim ]; then
     exit
 fi
 
+blocked() {
+    printf 'Trial blocked.  %s\n' "$*" >&2
+    exit 1
+}
+
 prop() { systemctl show "$unit" -p "$1" --value; }
 
 stock_unit() {
@@ -31,8 +36,8 @@ stock_unit() {
     [ "$(prop Environment)" = "LD_PRELOAD=$stock" ] || return 1
     command_line=$(prop ExecStart) || return 1
     case $command_line in
-        *"} ; {"*) return 1 ;;
-        "{ path=$exe ; argv[]=$exe ; "*"; }") ;;
+        *"}"*"{"*) return 1 ;;
+        "{ path=$exe ; argv[]=$exe ; ignore_errors=no ; "*" ; status="*" }") ;;
         *) return 1 ;;
     esac
 }
@@ -61,64 +66,78 @@ inventory() {
 
 # Compare a host-reviewed set of hashes. Never learn a baseline on the TV.
 preflight() {
-    [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] || exit 1
-    [ ! -e request ]
-    stock_unit
-    running "$stock" 0
-    [ "$(prop NRestarts)" = 0 ]
-    [ "$(prop RestartMode)" = normal ]
-    [ "$(prop StartLimitAction)" = none ]
-    [ "$(prop FailureAction)" = none ]
-    [ "$(prop StartLimitBurst)" -ge 3 ]
-    onfailure=$(prop OnFailure)
-    [ -z "$onfailure" ]
-    [ "$(prop StartLimitIntervalUSec)" = 10s ]
+    [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] ||
+        blocked 'The trial library is missing, linked or not executable.'
+    [ ! -e request ] || blocked 'An earlier request still exists.'
+    stock_unit || blocked 'Unexpected service command, environment or overrides.'
+    running "$stock" 0 || blocked 'Cannot confirm the stock audiooutputd process and preload.'
+    # BusyBox adds these when entering sh. Only unset them for a matching baseline.
+    env_lines=$(tr '\000' '\n' < "/proc/$pid/environ") || blocked 'Cannot read stock environment.'
+    if printf '%s\n' "$env_lines" | grep -E '^(PWD|SHLVL)=' >/dev/null; then
+        blocked 'Unexpected stock shell variables.'
+    fi
+    unset env_lines
+    awk '$1=="Uid:" && $3=="0" {ok=1} END {exit !ok}' "/proc/$pid/status" ||
+        blocked 'audiooutputd must run as root for this private trial.'
+    for path in trial.sh hook.so; do
+        [ "$base/$path" -ef "/proc/$pid/root$base/$path" ] ||
+            blocked "The service filesystem does not expose $path."
+    done
+    [ "$(prop NRestarts)" = 0 ] || blocked 'Automatic restarts recorded or unknown.'
+    [ "$(prop RestartMode)" = normal ] || blocked 'Unexpected RestartMode.'
+    [ "$(prop StartLimitAction)" = none ] || blocked 'Unexpected StartLimitAction.'
+    [ "$(prop FailureAction)" = none ] || blocked 'Unexpected FailureAction.'
+    [ "$(prop StartLimitBurst)" -ge 3 ] || blocked 'Insufficient start limit.'
+    onfailure=$(prop OnFailure) || blocked 'Cannot read OnFailure.'
+    [ -z "$onfailure" ] || blocked 'Unexpected OnFailure handler.'
+    [ "$(prop StartLimitIntervalUSec)" = 10s ] || blocked 'Unexpected start-limit interval.'
     # Leave a full quiet start-limit window before arming.
     sleep 11
-    [ "$pid" = "$(prop MainPID)" ]
-    [ ! -e selection ]
-    [ ! -L selection ]
-    [ ! -L "$drop" ]
-    [ ! -e "$conf" ] && [ ! -L "$conf" ] || exit 1
-    [ ! -e /var/lib/webosbrew/usb-audio/copying ]
-    [ "$(cat /var/lib/webosbrew/usb-audio/owners)" = org.ohmybahgosh.usbaudio ]
-    [ "$(readlink -f "$stock")" = /usr/lib/libsystrim.so.3.0.0 ]
+    [ "$pid" = "$(prop MainPID)" ] || blocked 'Service PID changed.'
+    [ ! -e selection ] && [ ! -L selection ] || blocked 'Existing endpoint selection.'
+    [ ! -L "$drop" ] && [ ! -e "$conf" ] && [ ! -L "$conf" ] ||
+        blocked 'Conflicting service override or linked directory.'
+    [ ! -e /var/lib/webosbrew/usb-audio/copying ] || blocked 'Copier active.'
+    [ "$(cat /var/lib/webosbrew/usb-audio/owners)" = org.ohmybahgosh.usbaudio ] ||
+        blocked 'USB Audio must be enabled and the sole owner.'
+    [ "$(readlink -f "$stock")" = /usr/lib/libsystrim.so.3.0.0 ] ||
+        blocked 'Unexpected stock preload path.'
     for lib in libc.so.6 ld-linux.so.3 libasound.so.2.0.0 libsystrim.so.3.0.0 libumi.so.1.0.0; do
         file=/usr/lib/$lib
         range=$(awk -v f="$file" '$6==f && NF==6 && !seen++ {print $1}' "/proc/$pid/maps")
-        [ -n "$range" ]
-        [ "$file" -ef "/proc/$pid/map_files/$range" ]
+        [ -n "$range" ] && [ "$file" -ef "/proc/$pid/map_files/$range" ] ||
+            blocked "Cannot verify the mapped $lib."
     done
-    [ "$exe" -ef "/proc/$pid/exe" ]
+    [ "$exe" -ef "/proc/$pid/exe" ] || blocked 'Executable identity changed.'
     cd /
-    sums=$(inventory)
-    approved=$(cat "$base/reviewed.sha256")
-    [ -n "$approved" ] && [ "$sums" = "$approved" ] || exit 1
+    sums=$(inventory) || blocked 'Cannot hash all runtime and trial files.'
+    approved=$(cat "$base/reviewed.sha256") || blocked 'Missing review inventory.'
+    [ -n "$approved" ] && [ "$sums" = "$approved" ] || blocked 'Runtime or trial files differ from the review inventory.'
     cd "$base"
 }
 
 select_endpoint() {
     set -- "$asound"/card*/stream*
-    [ "$#" = 1 ] && [ "${1##*/}" = stream0 ] || return 1
+    [ "$#" = 1 ] && [ "${1##*/}" = stream0 ] || blocked "Expected exactly one USB stream0."
     dir=${1%/*}
     set -- "$dir"/pcm*p
-    [ "$#" = 1 ] && [ "$1" = "$dir/pcm0p" ] && [ -d "$1" ] || return 1
+    [ "$#" = 1 ] && [ "$1" = "$dir/pcm0p" ] && [ -d "$1" ] || blocked "Expected exactly one playback device at pcm0p."
     card=${dir##*card}
-    inode=$(stat -c %i "$dir") || return 1
-    id=$(cat "$dir/id") || return 1
-    case $id in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac
-    [ "${#id}" -le 15 ] || return 1
-    case $id in *[!0-9]*) ;; *) return 1 ;; esac
-    case $card in ''|*[!0-9]*|????*) return 1 ;; esac
+    inode=$(stat -c %i "$dir") || blocked "Cannot read the card inode."
+    id=$(cat "$dir/id") || blocked "Cannot read the card ID."
+    case $id in ''|*[!a-zA-Z0-9_-]*) blocked "Invalid ALSA card identity." ;; esac
+    [ "${#id}" -le 15 ] || blocked "Invalid card ID length."
+    case $id in *[!0-9]*) ;; *) blocked "Invalid ALSA card identity." ;; esac
+    case $card in ''|*[!0-9]*|????*) blocked "Invalid ALSA card identity." ;; esac
     status=$dir/pcm0p/sub0
     awk -v p="$pid" '$1=="state:" && $2=="OPEN" {open=1}
         $1=="owner_pid" && $3==p {owner=1}
-        END {exit !(open && owner)}' "$status/status" || return 1
-    [ "$(cat "$status/hw_params")" = 'no setup' ] || return 1
-    awk -v c="$card" '/\]: USB-Audio - / {n++; card=$1} END {exit !(n==1 && c==card)}' "$asound/cards" || return 1
-    classification=$(node "$base/ua.js" playback < "$dir/stream0") || return 1
-    [ "$classification" = conversionCandidate ] || return 1
-    [ "$inode" = "$(stat -c %i "$dir")" ] || return 1
+        END {exit !(open && owner)}' "$status/status" || blocked "Expected an OPEN endpoint owned by audiooutputd."
+    [ "$(cat "$status/hw_params")" = 'no setup' ] || blocked "Expected an unconfigured USB endpoint."
+    awk -v c="$card" '/\]: USB-Audio - / {n++; card=$1} END {exit !(n==1 && c==card)}' "$asound/cards" || blocked "USB card identity is ambiguous."
+    classification=$(node "$base/ua.js" playback < "$dir/stream0") || blocked "Playback parser failed."
+    [ "$classification" = conversionCandidate ] || blocked "Playback classification is $classification."
+    [ "$inode" = "$(stat -c %i "$dir")" ] || blocked "USB card changed during inspection."
     printf '%s %s %s conversionCandidate\n' "$card" "$id" "$inode"
 }
 
@@ -176,7 +195,7 @@ start() {
     cat > override <<UNIT
 [Service]
 ExecStart=
-ExecStart=/bin/sh -c 'if (cd $base/request && /bin/sh $base/trial.sh claim $$ $deadline); then export LD_PRELOAD=$stock:$hook; fi; exec $exe'
+ExecStart=/bin/sh -c 'if (cd $base/request && /bin/sh $base/trial.sh claim $$ $deadline); then export LD_PRELOAD=$stock:$hook; fi; unset PWD SHLVL; exec $exe'
 UNIT
     if [ ! -d "$drop" ]; then
         mkdir -m 755 "$drop"
@@ -210,9 +229,9 @@ case ${1:-} in
     check|start|restore) ;;
     *) echo 'Usage: trial.sh check|start|restore' >&2; exit 2 ;;
 esac
-[ "$(id -u)" = 0 ]
-[ ! -L "$base" ]
-[ "$(stat -c '%u:%a' "$base")" = 0:700 ]
+[ "$(id -u)" = 0 ] || blocked 'Root required.'
+[ ! -L "$base" ] && [ "$(stat -c '%u:%a' "$base")" = 0:700 ] ||
+    blocked 'Expected a private root-owned mode 0700 trial directory.'
 cd "$base"
 if [ "$1" = check ]; then
     preflight

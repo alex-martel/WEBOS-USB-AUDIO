@@ -1041,10 +1041,16 @@ pid=1234
 prop() {
     case $1 in
         MainPID) echo "$pid" ;;
-        DropInPaths) echo "$conf" ;;
+        DropInPaths) if [ -e "$conf" ]; then echo "$conf"; fi ;;
+        NeedDaemonReload) echo no ;;
+        Type) echo simple ;;
+        Restart) echo on-failure ;;
+        Environment) echo "LD_PRELOAD=$stock" ;;
+        ExecStart) echo "{ path=$exe ; argv[]=$exe${extra:-} ; ignore_errors=no ; start_time=[n/a] ; status=0/0 }" ;;
     esac
 }
-stock_unit() { [ ! -e "$conf" ]; }
+stock_unit
+if extra=' --unexpected' stock_unit; then exit 1; fi
 running() { [ "$(cat "$base/state")" = "$2" ]; }
 sleep() { :; }
 systemctl() {
@@ -1053,7 +1059,7 @@ systemctl() {
         restart)
             echo restart >> "$base/log"
             if [ -e "$conf" ]; then
-                grep -Fq "exec $exe" "$conf" || return 1
+                grep -Fq "unset PWD SHLVL; exec $exe" "$conf" || return 1
                 [ -d ticket ] && [ -f "$base/selection" ] || return 1
                 echo 1 > "$base/state"
                 [ "$scenario" != failed ]
@@ -1080,8 +1086,10 @@ TEST
     }
     _open
     if _trial native; then check "native refused" false; fi
+    check "native reason" grep -Fq 'Playback classification is nativeSupported.' "$T/result"
     dac_no16
     if _trial running; then check "configured endpoint refused" false; fi
+    check "endpoint reason" grep -Fq 'Expected an OPEN endpoint' "$T/result"
     _open
     if _trial blocked; then check "preflight refused" false; fi
     check "no early restart" test ! -e "$T/log"
