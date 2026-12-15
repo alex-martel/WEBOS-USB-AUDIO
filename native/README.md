@@ -39,7 +39,9 @@ Before the selection change, the fixture and disabled builds on firmware 43.21.9
 
 The process uses little-endian ARM32 EABI5 soft-float.  libumi imports `snd_pcm_open@ALSA_0.9`.  LG's ALSA exports that default version and `_snd_pcm_plug_open@@ALSA_0.9`.  The [export check](check-exports.awk) confirmed indirect `memchr` and a four-byte stack guard.  The sole preload, libsystrim.so.3, exported neither snd_pcm_open nor any hook import.
 
-Dynamic binding on webOS remains unverified.  Keep runtime status unknown for activation and repeat preflight with the final trial artifact.
+The trial hook with SHA-256 `02f65a4183bdf31cfc5fb0b4e635a15536c19475416a93e793f9bed6611fd7cb` also passed the live static comparison.  The C3's systemd 255.13 reports the direct command with no semicolon after the final status.  The service ran as root and shared the visible /run mount.  BusyBox added PWD and SHLVL in a clean environment test.  Neither was in the stock process, so the wrapper removes both before exec and preflight rejects a different baseline.  Dynamic binding and the complete post-launch environment remain unverified.
+
+The staged C3 `check` rejected USB Audio while disabled.  After enabling native USB and connecting the A7P, all 11 hashes matched and the check returned `conversionCandidate` for card 2.  audiooutputd owned PCM device 0 in `OPEN` with `no setup`.  Both checks ended with the staging directory removed.  No trial mapping, drop-in or service restart occurred.
 
 ## Supervised trial for review
 
@@ -51,7 +53,44 @@ Dynamic binding on webOS remains unverified.  Keep runtime status unknown for ac
 4. **Activate.**  The proposed interactive command is `/bin/sh /run/ua-trial/trial.sh start`.  It repeats preflight, records the card, ID, inode and positive ua.js decision, and installs only `/run/systemd/system/audiooutputd.service.d/90-ua-trial.conf`.  Review the literal ExecStart in [start](trial.sh).  A single successful ticket removal within 30 seconds with a matching requester directory permits appending the hook.  Otherwise the shell executes the stock command.  The script reloads systemd, requests one audiooutputd restart, withdraws the override and checks the stock command and current mapping separately.  A mapping does not prove redirection or audible playback.
 5. **Restore.**  Press Enter in the foreground session.  Normal exit, failure and caught HUP, INT or TERM use the same cleanup.  If the controller has died, the proposed recovery command is `/bin/sh /run/ua-trial/trial.sh restore`.  Never run it concurrently with the controller.  It revokes selection and the ticket, removes only a matching override, verifies stock configuration and allows one restoration restart if needed.  Stop on failure.  Verify stock command, environment, original preload, no hook mapping, service health and normal audio before removing only the four staged files and empty directory.
 
-**Limits.**  The [ARM test](tests/recovery.sh) uses the trial's claim code.  The [fake TV](../tests/run.sh) exercises selection and cleanup with mocked preflight and service operations.  Neither proves systemd parsing, shell environment preservation, actual service recovery or webOS loading.  A killed controller cannot run its trap.  The requester can disappear after the claim.  Inode reuse and the final check-to-open race remain possible.  Keep the headset attached throughout and end the trial on disconnect.  There is no automatic USB recovery.
+**Limits.**  The [ARM test](tests/recovery.sh) uses the trial's claim code.  The [fake TV](../tests/run.sh) exercises selection and cleanup with mocked preflight and service operations.  Local systemd 259 parsed the generated shell program as one argument to `/bin/sh -c`.  This does not verify the TV's manager, shell environment, service recovery or dynamic loading.  Effective UID and matching paths in the process filesystem cannot rule out mandatory access restrictions.  The requester can disappear after the claim.  Inode reuse and the final check-to-open race remain possible.  Keep the headset attached throughout and end the trial on disconnect.  There is no automatic USB recovery.
+
+### Independent emergency rollback
+
+Before activation, keep a second authenticated root terminal open on the same TV.  Record the stock MainPID, ExecStart, DropInPaths, Environment and process LD_* values there.  Confirm that the shell is usable independently of the controller.  Do not start without approval for the restoration restart as well.
+
+If the controller dies and its own restore command is unavailable, first confirm the controller has exited.  Run the following in the recovery terminal only for this trial.  Stop on any error, unexpected ownership or conflicting service changes.  The first block revokes consent and removes only the original hard-linked drop-in.
+
+```sh
+(
+    set -eu
+    cd /run/ua-trial/request
+    if [ -d ticket ]; then rmdir ticket; fi
+    rm -f /run/ua-trial/selection
+    f=/run/systemd/system/audiooutputd.service.d/90-ua-trial.conf
+    if [ -e "$f" ] || [ -L "$f" ]; then
+        [ ! -L "$f" ]
+        [ "$f" -ef override ]
+        rm "$f"
+    fi
+    systemctl daemon-reload
+    systemctl show audiooutputd.service -p ExecStart -p DropInPaths -p Environment -p ActiveState -p MainPID
+)
+```
+
+Verify the exact original command, empty drop-in list and LG preload against the baseline.  Inspect the current PID's maps and environment.  Skip the restart if stock is already running.  Only if restoration is necessary and authorized, use the same single-attempt marker as the controller.  If it already exists or the restart fails, stop.
+
+```sh
+(
+    set -eu
+    cd /run/ua-trial/request
+    test -f attempted
+    mkdir restoring
+    systemctl restart audiooutputd.service
+)
+```
+
+Recheck the new PID, stock command, original preload, absence of hook.so and normal audio.  Leave the recovery evidence in place until verification succeeds.  Never retry, reset start limits or restart audiod.
 
 **Before app integration**, investigate removal notifications for the existing watcher.  Sound Out events alone cannot guarantee uninstall cleanup.  Check that refresh_copy and TiviBro ownership changes preserve cleanup.  A separately approved, supervised trial must restore stock before ending the session, independently of app removal.
 
