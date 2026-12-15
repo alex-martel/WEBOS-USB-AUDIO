@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "selection.h"
 
 void fake_expect(snd_pcm_t **, const char *, snd_pcm_stream_t, int, int);
 unsigned fake_calls(void);
@@ -31,16 +32,16 @@ static void *worker(void *arg)
 int main(int argc, char **argv)
 {
     const snd_pcm_stream_t play = SND_PCM_STREAM_PLAYBACK;
-    assert(unsetenv("UA_TEST_DEVICE") == 0);
+    select_device("");
     check("hw:2,0", play, "hw:2,0", 0);
-    assert(setenv("UA_TEST_DEVICE", "Other", 1) == 0);
+    select_device("conversionCandidate extra");
     check("hw:2,0", play, "hw:2,0", 0);
-    assert(setenv("UA_TEST_DEVICE", "DAC", 1) == 0);
-    assert(unsetenv("UA_TEST_DECISION") == 0);
+    select_device("nativeSupported");
     check("hw:2,0", play, "hw:2,0", 0);
-    assert(setenv("UA_TEST_DECISION", "nativeSupported", 1) == 0);
+    select_device("conversionCandidate");
+    assert(unlink("guest/run/ua-trial/selection") == 0);
     check("hw:2,0", play, "hw:2,0", 0);
-    assert(setenv("UA_TEST_DECISION", "conversionCandidate", 1) == 0);
+    select_device("conversionCandidate");
     if (argc == 2 && !strcmp(argv[1], "disabled")) {
         // The build without a selection provider must ignore fixture consent.
         check("hw:2,0", play, "hw:2,0", -EBUSY);
@@ -58,10 +59,16 @@ int main(int argc, char **argv)
     assert(rename("fixture/card2", "fixture/gone") == 0);
     check("hw:2,0", play, "hw:2,0", -ENODEV);
     assert(rename("fixture/gone", "fixture/card2") == 0);
+    // The endpoint fixture retained the original, identical DAC directory.
+    assert(rename("fixture/card2", "fixture/current") == 0);
+    assert(rename("fixture/old", "fixture/card2") == 0);
+    check("hw:2,0", play, "hw:2,0", 0);
+    assert(rename("fixture/card2", "fixture/old") == 0);
+    assert(rename("fixture/current", "fixture/card2") == 0);
     pthread_t a, b;
     assert(pthread_create(&a, NULL, worker, "hw:2,0") == 0);
     assert(pthread_create(&b, NULL, worker, "default") == 0);
     assert(pthread_join(a, NULL) == 0 && pthread_join(b, NULL) == 0);
-    puts("53 simulated PCM opens passed");
+    puts("54 simulated PCM opens passed");
     return 0;
 }

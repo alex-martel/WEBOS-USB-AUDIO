@@ -12,7 +12,6 @@ libc.so.6 dlsym@GLIBC_2.34
 libc.so.6 fdopendir@GLIBC_2.4
 libc.so.6 fstat@GLIBC_2.33
 libc.so.6 fstatat@GLIBC_2.33
-libc.so.6 getenv@GLIBC_2.4
 libc.so.6 memchr@GLIBC_2.4
 libc.so.6 memcmp@GLIBC_2.4
 libc.so.6 open@GLIBC_2.4

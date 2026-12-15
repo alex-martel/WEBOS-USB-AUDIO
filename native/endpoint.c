@@ -32,6 +32,28 @@ static bool read_lines(int dir, const char *name, char *out, size_t capacity)
     return true;
 }
 
+#ifdef UA_TRIAL
+// The root-only trial directory holds one complete, revocable decision.
+// Keep the strings in caller storage for the duration of this open.
+int ua_selection(struct ua_endpoint *ep, char record[64])
+{
+    if (!read_lines(AT_FDCWD, "/run/ua-trial/selection", record, 64))
+        return -1;
+    char *rest = record, *card = strsep(&rest, " ");
+    ep->id = strsep(&rest, " ");
+    ep->inode = strsep(&rest, " ");
+    if (!rest || strcmp(rest, "conversionCandidate\n") ||
+        !*card || strlen(card) > 3 || card[strspn(card, "0123456789")] ||
+        (card[0] == '0' && card[1]))
+        return -1;
+    for (; *card; ++card)
+        ep->card = ep->card * 10 + (unsigned)(*card - '0');
+    ep->enabled_for_endpoint = true;
+    ep->conversion_candidate = true;
+    return open("/proc/asound", O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+}
+#endif
+
 static bool sole_usb(int asound, const struct ua_endpoint *ep)
 {
     char cards[4096], index[16];
@@ -124,6 +146,11 @@ bool ua_confirm_endpoint(int asound, const struct ua_endpoint *ep)
               read_lines(dir, "id", again, sizeof(again)) && !strcmp(id, again) &&
               single_playback(dir) && fstatat(asound, card, &after, AT_SYMLINK_NOFOLLOW) == 0 &&
               before.st_dev == after.st_dev && before.st_ino == after.st_ino;
+    if (ok && ep->inode) {
+        char inode[24];
+        snprintf(inode, sizeof(inode), "%lu", (unsigned long)before.st_ino);
+        ok = !strcmp(ep->inode, inode);
+    }
     close(dir);
     return ok;
 }

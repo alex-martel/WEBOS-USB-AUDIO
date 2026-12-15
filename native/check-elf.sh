@@ -63,7 +63,7 @@ printf '%s\n' "$elf" | awk '
             print lib, name[i]
         }
     }' | sort > actual.imports
-awk -v mode="$2" 'mode != "disabled" || $2 !~ /^(getenv|open)@/' tests/imports |
+awk -v mode="$2" 'mode != "disabled" || $2 !~ /^open@/' tests/imports |
     sort > expected.imports
 diff -u expected.imports actual.imports
 

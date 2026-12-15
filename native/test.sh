@@ -3,7 +3,7 @@
 set -eu
 # Only the emulated ARM child receives the preload.  Never set it on the host.
 playback() {
-    qemu-arm -L /usr/arm-linux-gnueabi \
+    qemu-arm -L "$PWD/guest" \
         -E LD_LIBRARY_PATH=/opt/alsa/usr/lib/arm-linux-gnueabi \
         -E LD_PRELOAD="$1" ./check-conversion "$2" "$3" "$4" "$5"
 }
@@ -24,7 +24,11 @@ for pass in first second; do
             echo 'Conversion client must not link a test preload' >&2
             exit 1
         fi
-        qemu-arm -L /usr/arm-linux-gnueabi ./check-endpoint
+        mkdir -p guest/proc guest/run/ua-trial
+        ln -s /usr/arm-linux-gnueabi/lib guest/lib
+        qemu-arm -L "$PWD/guest" ./check-endpoint
+        mv fixture guest/proc/asound
+        ln -s guest/proc/asound fixture
         sh ../check-elf.sh disabled.so disabled "$libc" "$loader" "$alsa"
         # The C3 libc exposes memchr as a GNU indirect function.  Exercise
         # that static inventory without executing or distributing LG code.
@@ -57,9 +61,9 @@ for pass in first second; do
         reject_runtime 'Missing runtime export: libasound.so.2 _snd_pcm_plug_open@ALSA_0.9' \
             "$libc" "$loader" no-plug.so
         sh tests/recovery.sh "$libc" "$loader" "$alsa"
-        qemu-arm -L /usr/arm-linux-gnueabi ./check-no-alsa
-        qemu-arm -L /usr/arm-linux-gnueabi ./check-disabled disabled
-        qemu-arm -L /usr/arm-linux-gnueabi ./check-interposer
+        qemu-arm -L "$PWD/guest" ./check-no-alsa
+        qemu-arm -L "$PWD/guest" ./check-disabled disabled
+        qemu-arm -L "$PWD/guest" ./check-interposer
         for format in S24_3LE S32_LE S16_LE; do
             sed "s/TARGET_FORMAT/$format/" tests/virtual.conf > virtual.conf
             for mode in off on; do

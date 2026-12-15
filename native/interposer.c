@@ -6,22 +6,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifdef UA_FIXTURE_ONLY
-// Supplied only by the synthetic test harness.
-int ua_fixture_selection(struct ua_endpoint *ep);
-#endif
-
-static int selection(struct ua_endpoint *ep)
-{
-#ifdef UA_FIXTURE_ONLY
-    return ua_fixture_selection(ep);
-#else
-    // No production activation path.
-    (void)ep;
-    return -1;
-#endif
-}
-
 __attribute__((visibility("default")))
 int snd_pcm_open(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t stream, int mode)
 {
@@ -32,10 +16,12 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t stream, int
         return -ENOSYS;
     }
 
+#ifdef UA_TRIAL
     char target[48];
     if (pcm && name && stream == SND_PCM_STREAM_PLAYBACK && !strncmp(name, "hw:", 3)) {
         struct ua_endpoint ep = {0};
-        int dir = selection(&ep);
+        char record[64];
+        int dir = ua_selection(&ep, record);
         if (dir >= 0) {
             ep.single_stable_usb = ua_confirm_endpoint(dir, &ep);
             close(dir);
@@ -46,6 +32,7 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t stream, int
             }
         }
     }
+#endif
     // Never retry a failed open with a possibly modified handle.
     errno = saved_errno;
     return next(pcm, name, stream, mode);

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "selection.h"
 
 _Static_assert(sizeof(void *) == 4, "expected a 32-bit target");
 typedef int (*pcm_open_fn)(snd_pcm_t **, const char *, snd_pcm_stream_t, int);
@@ -79,15 +80,11 @@ int main(int argc, char **argv)
                    disabled ? "/disabled.so" : "/hook.so");
     if (paired) check_provider("cos", "/companion.so");
     bool redirect = enabled && !native && !stock && !disabled;
-    assert(setenv("UA_TEST_DECISION", native ? "nativeSupported" : "conversionCandidate", 1) == 0);
+    select_device(native ? "nativeSupported" : "conversionCandidate");
+    if (!enabled) assert(unlink("guest/run/ua-trial/selection") == 0);
     bool mmap = !strcmp(argv[3], "mmap");
     const char *path = redirect ? "converted.raw" : "direct.raw";
     assert(access("direct.raw", F_OK) != 0 && access("converted.raw", F_OK) != 0);
-    if (enabled)
-        assert(setenv("UA_TEST_DEVICE", "DAC", 1) == 0);
-    else
-        assert(unsetenv("UA_TEST_DEVICE") == 0);
-
     snd_pcm_t *pcm = NULL;
     require_ok("open", snd_pcm_open(&pcm, "hw:2,0", SND_PCM_STREAM_PLAYBACK, 0));
     if (snd_pcm_type(pcm) != (redirect ? SND_PCM_TYPE_PLUG : SND_PCM_TYPE_FILE)) {

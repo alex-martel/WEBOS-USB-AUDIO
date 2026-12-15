@@ -13,7 +13,12 @@ struct ua_endpoint {
     unsigned card;
     const char *id;
     unsigned device;
+    const char *inode;
 };
+
+#ifdef UA_TRIAL
+int ua_selection(struct ua_endpoint *ep, char record[64]);
+#endif
 
 // A pure routing decision.  No PCM open, device discovery or configuration.
 bool ua_should_use_plughw(const char *name, snd_pcm_stream_t stream,

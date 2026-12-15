@@ -9,7 +9,7 @@ trap 'rmdir "$context"' EXIT
 # Use a fresh tmpfs for synthetic proc entries.  Host overlay inode numbers
 # and directory offsets can exceed the range of ARM32 stat and readdir.
 tar --format=ustar -cf - build.sh check-elf.sh check-exports.awk test.sh endpoint.c endpoint.h \
-    interposer.c exports.map tests/selection.c tests/interposer.c tests/no-alsa.c \
+    interposer.c exports.map tests/selection.h tests/interposer.c tests/no-alsa.c \
     tests/imports tests/recovery.sh tests/conversion.c tests/virtual.conf \
     tests/fake-alsa.c tests/fake.map tests/loader.c tests/endpoint.c |
     "$engine" run --rm -i --network=none --cap-drop=ALL --tmpfs /tmp:rw,exec,nosuid,nodev,size=64m,mode=1777 "$image" sh -ec '
