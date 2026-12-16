@@ -1229,6 +1229,7 @@ test_manual_trial() {
     cat >> "$T/test.sh" <<'TEST'
 base=$PWD
 asound=$UA_ROOT/proc/asound
+sysfs=$base/sys
 manifest=$UA_ROOT/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/appinfo.json
 shared=$base/shared
 mkdir -p "$shared"
@@ -1251,7 +1252,9 @@ prop() {
 stock_unit
 if extra=' --unexpected' stock_unit; then exit 1; fi
 running() { [ "$(cat "$base/state")" = "$2" ]; }
-sleep() { :; }
+monotonic_usec() { echo 20000000; }
+sleep() { echo "$1" >> "$base/sleeps"; }
+udevadm() { printf '%s\n' "$@" >> "$base/events"; [ "$scenario" != udev_failed ]; }
 rmdir() {
     # Simulate the launcher winning the race immediately before removal.
     if [ "$1" = ticket ] && [ "$scenario" = paired ]; then
@@ -1262,6 +1265,19 @@ rmdir() {
 systemctl() {
     case $1 in
         show)
+            if [ "$4" = ActiveState ]; then
+                timestamp=1000000
+                if [ "$2" = audiod.service ]; then
+                    case "$scenario" in
+                        paired_recent) timestamp=17000000 ;;
+                        paired_unknown) timestamp=unknown ;;
+                        paired_changed) [ ! -e "$conf" ] || timestamp=20000000 ;;
+                    esac
+                fi
+                printf '%s\n' ActiveState=active MainPID=1234 InvocationID=abcdabcdabcdabcdabcdabcdabcdabcd \
+                    StartLimitIntervalUSec=10s StartLimitBurst=5 "ActiveEnterTimestampMonotonic=$timestamp"
+                return
+            fi
             if [ "$scenario" = restore_changed ] && [ -f attempted ] && [ "$5" = RequiredBy ]; then
                 echo 'RequiredBy=other.service'
                 return 0
@@ -1338,7 +1354,18 @@ TEST
     check "cancel before service changes" test ! -e "$T/log"
     if _trial no_watcher; then check "missing watcher rejected" false; fi
     check "no restart without watcher" test ! -e "$T/log"
+    _sys="$T/sys"
+    _int="$_sys/devices/mock-interface"
+    mkdir -p "$_int" "$_sys/bus/usb" "$_sys/class/sound/card2"
+    ln -s "$_int" "$_sys/class/sound/card2/device"
+    ln -s "$_sys/bus/usb" "$_int/subsystem"
+    echo DEVTYPE=usb_interface > "$_int/uevent"
+    : > "$T/sleeps"
     check "supervised trial" _trial ok
+    check "stable service only waits for launch" is "$(cat "$T/sleeps")" 1
+    check "one add event to validated interface" is "$(cat "$T/events")" "trigger
+--action=add
+$_int"
     check "session active after controller exit" is "$(cat "$T/state")" 1
     check "watcher owns removal after handoff" test -f "$T/request/live"
     check "separate compatibility Off" _trial retry
@@ -1347,6 +1374,32 @@ TEST
     if _trial failed; then check "failed activation reported" false; fi
     check "no request left" test ! -d "$T/request"
     check "one restoration per activation" is "$(wc -l < "$T/log" | tr -d ' ')" 4
+    : > "$T/events"
+    for _case in recent unknown changed; do
+        : > "$T/sleeps"
+        if [ "$_case" = changed ]; then
+            if _trial paired_changed --allow-audiod-restart; then check "changed paired invocation refused" false; fi
+            check "paired change explained" grep -Fq 'service changed during activation' "$T/result"
+        else
+            check "paired quiet window $_case" _trial "paired_$_case" --allow-audiod-restart
+            case "$_case" in recent) _wait=8 ;; unknown) _wait=11 ;; esac
+            check "waits for newest service or full fallback" is "$(sed -n '1p' "$T/sleeps")" "$_wait"
+            check "replaced ALSA endpoint skipped" test ! -s "$T/events"
+            check "paired cleanup" _trial restore_paired
+        fi
+    done
+    check "udev failure leaves activation successful" _trial udev_failed
+    check "failed rediscovery attempted once" is "$(cat "$T/events")" "trigger
+--action=add
+$_int"
+    check "failed rediscovery suggests reconnect" grep -Fq 'reconnect the headset once' "$T/result"
+    check "watcher retains live session" test -f "$T/request/live"
+    check "restore after failed rediscovery" _trial retry
+    : > "$T/events"
+    echo DEVTYPE=usb_device > "$_int/uevent"
+    check "parent USB device ignored" _trial ok
+    check "no event to USB device" test ! -s "$T/events"
+    check "stock cleanup" _trial retry
     check "explicit paired trial" _trial paired --allow-audiod-restart
     check "initial reconnect guidance" grep -Fq 'reconnect the headset once' "$T/result"
     check "separate paired Off" _trial restore_paired
@@ -1358,8 +1411,9 @@ TEST
     check "restore after dependency removed" _trial retry
     check "activation before failed restore" _trial ok
     if _trial restore_broken; then check "failed restoration reported" false; fi
+    _before_retry=$(wc -l < "$T/log")
     if _trial retry; then check "second attempt blocked" false; fi
-    check "no retry" is "$(wc -l < "$T/log" | tr -d ' ')" 10
+    check "no retry" is "$(wc -l < "$T/log")" "$_before_retry"
 }
 test_on_picks_copy_without_16bit() {
     feeds_c2

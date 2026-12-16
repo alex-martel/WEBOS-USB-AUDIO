@@ -5,6 +5,7 @@ umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin
 export PATH
 asound=/proc/asound
+sysfs=/sys
 shared=/var/lib/webosbrew/usb-audio
 watch_run=/tmp/usb-audio
 base=/run/ua-trial
@@ -281,13 +282,70 @@ watch_ready() {
     return 1
 }
 
+# Compare systemd timestamps with CLOCK_MONOTONIC.  /proc/uptime also
+# counts suspend time and could make a recently started service look old.
+monotonic_usec() {
+    node -e 'var t = process.hrtime(); console.log(t[0] * 1000000 + Math.floor(t[1] / 1000))'
+}
+
+quiet_snapshot() (
+    for service in $scope; do
+        fields=$(systemctl show "$service" -p ActiveState -p MainPID -p InvocationID \
+            -p ActiveEnterTimestampMonotonic -p StartLimitIntervalUSec -p StartLimitBurst) || return 1
+        printf '%s\n' "$fields" | awk -F= '
+            { p[$1]=$2 }
+            END {
+                if (p["ActiveState"] != "active" || p["MainPID"] !~ /^[1-9][0-9]*$/ ||
+                    p["StartLimitIntervalUSec"] != "10s" || p["StartLimitBurst"]+0 < 3) exit 1
+                print p["MainPID"], p["InvocationID"], ":" p["ActiveEnterTimestampMonotonic"]
+            }' || return 1
+    done
+)
+
+quiet_window() {
+    baseline=$(quiet_snapshot) || blocked 'Cannot verify the active services and their start limits.'
+    clock_us=$(monotonic_usec 2>/dev/null) || clock_us=''
+    wait_s=$(printf '%s\n' "$baseline" | awk -v now="$clock_us" '
+        { sub(/^:/, "", $NF); t=$NF
+          if (NF != 3 || length($2) != 32 || $2 !~ /^[0-9a-f]+$/ ||
+              now !~ /^[1-9][0-9]*$/ || t !~ /^[1-9][0-9]*$/ || t+0 > now+0) unknown=1
+          else if (t+0 > latest) latest=t+0 }
+        END { left=11-int((now-latest)/1000000); print unknown ? 11 : (left>0 ? left : 0) }')
+    if [ "$wait_s" -gt 0 ]; then sleep "$wait_s"; fi
+    verify_quiet_scope
+}
+
+verify_quiet_scope() {
+    observed=$(quiet_snapshot) && [ "$observed" = "$baseline" ] ||
+        blocked 'An audio service changed during activation.'
+}
+
+# Only send an add event to the USB interface backing this ALSA card.
+usb_interface() (
+    link="$sysfs/class/sound/card${1%% *}/device"
+    path=$(readlink -f "$link") || return 1
+    case "$path" in "$sysfs"/devices/*) ;; *) return 1 ;; esac
+    cd -P "$path" && [ . -ef "$link" ] && [ subsystem -ef "$sysfs/bus/usb" ] &&
+        grep -Fxq DEVTYPE=usb_interface uevent || return 1
+    stat -c '%d:%i' .
+)
+
+rediscover() (
+    [ -n "$interface_id" ] && [ "$(select_endpoint)" = "$decision" ] || return 1
+    link="$sysfs/class/sound/card${decision%% *}/device"
+    cd -P "$link" || return 1
+    [ "$(usb_interface "$decision")" = "$interface_id" ] &&
+        [ "$(stat -c '%d:%i' .)" = "$interface_id" ] && [ . -ef "$link" ] || return 1
+    udevadm trigger --action=add "$PWD"
+)
+
 start() {
     echo 'Checking the stock service and runtime libraries before activation.'
     preflight
     echo 'Checking the USB playback endpoint.'
     decision=$(select_endpoint)
-    # Leave a full quiet start-limit window before arming.
-    sleep 11
+    interface_id=$(usb_interface "$decision") || interface_id=
+    quiet_window
     [ "$pid" = "$(prop MainPID)" ] || blocked 'Service PID changed.'
     mkdir request
     cd request
@@ -313,6 +371,7 @@ UNIT
     [ "$(prop DropInPaths)" = "$conf" ]
     check_restart_scope
     [ "$(prop MainPID)" = "$pid" ]
+    verify_quiet_scope
     current=$(select_endpoint)
     [ "$current" = "$decision" ]
     # Consent lasts for this session.  The hook checks the current device
@@ -328,11 +387,11 @@ UNIT
     running "$stock:$hook" 1
     if [ "$allow_audiod" = yes ]; then
         systemctl is-active --quiet audiod.service
-        echo 'If LG does not show the USB output, reconnect the headset once.'
     fi
     watch_attached || blocked 'The USB Audio watcher exited during activation.'
     : > live
     trap - EXIT HUP INT TERM
+    rediscover || echo 'If LG does not show the USB output, reconnect the headset once.'
     echo 'Library loaded.  Use the Sound tab to turn compatibility off.'
 }
 

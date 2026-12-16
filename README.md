@@ -306,7 +306,7 @@ If you turned it on over SSH without the app, run `sh usb-audio.sh off` before d
 
 ### Experimental native USB compatibility
 
-For a headset or DAC that cannot play 16-bit audio, choose **LG's USB output** under **Output** and turn USB sound on.  With the device connected, choose **Experimental native USB compatibility** in the Sound tab.  The app checks the device and runtime, then shows which audio services may restart.  Pause playback and lower the volume before confirming.  If LG loses the USB output, reconnect the device once.  “Library loaded” confirms loading only.  Listen at low volume to check playback.
+For a headset or DAC that cannot play 16-bit audio, choose **LG's USB output** under **Output** and turn USB sound on.  With the device connected, choose **Experimental native USB compatibility** in the Sound tab.  The app checks the device and runtime, then shows which audio services may restart.  Pause playback and lower the volume before confirming.  After activation the app asks LG to rediscover the same USB interface once if it can still verify its identity.  If LG does not show the USB output, reconnect the device once.  “Library loaded” confirms loading only.  Listen at low volume to check playback.
 
 **Turn off native USB compatibility** restores stock audio and leaves USB Audio enabled.  Main Off, switching to Speakers + USB, app updates and confirmed uninstall also request restoration.  LG starts normally at boot.  If compatibility is still enabled, the startup hook checks the connected device and tries activation once within the restart scope you approved.
 
