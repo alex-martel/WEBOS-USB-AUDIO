@@ -229,6 +229,11 @@
         } else if (on) {
             f += row(T('USB device'), esc(T('none plugged in')), 'dim');
         }
+        if (s.compatResult) {
+            var result = s.compatResult === 'completed' ? T('Activation completed') :
+                (s.compatResult === 'ongoing' ? T('Activation in progress') : T('Activation failed'));
+            f += row(T('Last compatibility activation'), esc(result), s.compatResult === 'failed' ? 'warn' : 'dim');
+        }
         if (s.compatRemembered && !s.compatSession) {
             f += row(T('Experimental native USB compatibility'), esc(T('Enabled for next TV restart')), 'dim');
         }

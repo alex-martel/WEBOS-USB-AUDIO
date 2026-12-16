@@ -106,6 +106,7 @@ DATA="$R/var/lib/webosbrew/usb-audio"
 OWNERS="$DATA/owners"
 ADDED="$DATA/added"
 PREV="$DATA/prev-output"
+LAST_OUTPUT="$DATA/last-output"
 # Every change, newest last: "DATE WHAT OLD-VALUE"
 LOG="$DATA/log"
 # The last start's result, one line
@@ -470,8 +471,40 @@ sound_handback() {
     [ -n "$_hm" ] || tv_mute false
     return "$_hr"
 }
+# Compatibility owns routing only while it changes the service.  LG's
+# settings subscription also reports automatic routes during that interval.
+valid_output() { case "$1" in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac; }
+
+compat_routing() {
+    [ -f "$RUN/compat-routing" ] || return 1
+    _rp=$(cat "$RUN/compat-routing" 2>/dev/null)
+    case "$_rp" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$_rp" 2>/dev/null
+}
+
+route_trace() {
+    [ -f "$RUN/compat-trace" ] || return 0
+    [ "$(wc -c < "$RUN/compat-trace")" -lt 16384 ] || return 0
+    read -r _rt _ < /proc/uptime || return 0
+    printf '%s %s\n' "$_rt" "$*" >> "$RUN/compat-trace" || :
+}
+
+compat_return_output() {
+    _want=$1
+    _actual=$(sound_get)
+    route_trace "restore-output current=$_actual wanted=$_want"
+    valid_output "$_actual" && valid_output "$_want" || return 0
+    [ "$_actual" != "$_want" ] || return 0
+    if is_usb "$_want"; then
+        if ! device || ! sound_set "$_want"; then route_trace "output unavailable $_want"; fi
+    else
+        sound_handback "$_want" || route_trace "output unavailable $_want"
+    fi
+}
+
 # Remember the output to go back to, when it isn't the USB device
 note_prev() {
+    compat_routing && return 0
     _np=$(sound_get)
     [ -n "$_np" ] || return 0
     is_usb "$_np" && return 0
@@ -696,12 +729,29 @@ sound_event() {
     [ -n "$_sn" ] && [ "$_so" != "$_sn" ] || return 0
     # Turned off since (the folder is gone): nothing to remember
     [ -n "$(owners)" ] || return 0
+    if compat_routing; then route_trace "Sound Out $_so -> $_sn"; fi
+    if compat_routing && [ ! -f "$RUN/compat-track" ]; then
+        # LG reports the same settings event for automatic and manual
+        # routing.  Only an explicit app action may change intent here.
+        if is_usb "$_so" && ! is_usb "$_sn" && ! device; then volume_cap_now; fi
+        return 0
+    fi
+    if [ -f "$RUN/compat-trace" ]; then
+        # A queued subscription reply can arrive after service handoff.
+        valid_output "$_sn" && [ "$(sound_get)" = "$_sn" ] || return 0
+    fi
+    if [ -f "$COMPAT_SCOPE" ] || { [ -f "$RUN/compat-track" ] && compat_routing; }; then
+        if ! is_usb "$_so" || is_usb "$_sn" || device; then
+            write_file "$LAST_OUTPUT" "$_sn"
+        fi
+    fi
     is_usb "$_sn" && return 0
     if is_usb "$_so"; then
         # Away from USB: unplugged, or chosen by hand with it still plugged in.
         # The device leaves /proc/asound about when LG switches.
         _sw=0
         while device && [ "$_sw" -lt "${UA_UNPLUG_WAIT:-3}" ]; do sleep 1; _sw=$((_sw + 1)); done
+        compat_routing && return 0
         if device; then write_file "$PREV" "$_sn"; return 0; fi
         # Unplugged: LG has already switched, at that output's own volume
         volume_cap_now
@@ -709,6 +759,10 @@ sound_event() {
         if [ -n "$_sp" ] && ! is_usb "$_sp" && [ "$_sp" != "$_sn" ] && [ "$(sound_get)" = "$_sn" ]; then
             if sound_handback "$_sp"; then log_change sound-restored "$_sn -> $_sp"
             else log_change sound-restore-failed "$_sn -> $_sp"; fi
+        fi
+        if [ -f "$COMPAT_SCOPE" ]; then
+            _actual=$(sound_get)
+            if valid_output "$_actual"; then write_file "$LAST_OUTPUT" "$_actual"; fi
         fi
         return 0
     fi
@@ -785,6 +839,7 @@ cmd_watch() {
             read -r _wline || break
             _wn=$(printf '%s' "$_wline" | sed -n 's/.*"soundOutput"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
             [ -n "$_wn" ] || continue
+            if [ -z "$_wl" ] && compat_routing; then route_trace "Sound Out initial $_wn"; fi
             # The first answer is where it is now, not a change
             [ -n "$_wl" ] && sound_event "$_wl" "$_wn"
             _wl=$_wn
@@ -1471,6 +1526,14 @@ compat_stage() (
     cp "$_assets/ua.js" ua.js.new && mv -f ua.js.new ua.js && chmod 700 hook.so probe && sha256sum -c artifacts.sha256 >/dev/null
 )
 
+activation_finished() {
+    if [ "$1" != 0 ]; then
+        write_file "$RUN/compat-result" failed
+        route_trace "activation failed"
+    fi
+    rm -f "$RUN/compat-routing" "$RUN/compat-track"
+}
+
 cmd_compat() (
     _boot=no
     is_root || die "$(why root)"
@@ -1485,6 +1548,25 @@ cmd_compat() (
             secure_run || return 1
             mkdir "$RUN/compat-attempt" 2>/dev/null || return 0
         fi
+        secure_run || return 1
+        if [ "$_boot" != yes ]; then : > "$RUN/compat-trace"; fi
+        rm -f "$RUN/compat-rediscovered" "$RUN/compat-choice" "$RUN/compat-track"
+        write_file "$RUN/compat-routing" "$$" || return 1
+        write_file "$RUN/compat-result" "ongoing $$" || return 1
+        trap 'activation_finished "$?"' EXIT
+        if [ "$_boot" = yes ]; then
+            _wanted=$(cat "$LAST_OUTPUT" 2>/dev/null)
+            if ! valid_output "$_wanted"; then _wanted=$(cat "$PREV" 2>/dev/null); fi
+            (watch_start) 8<&-
+        else
+            : > "$RUN/compat-track"
+            _wanted=$(sound_get)
+        fi
+        if valid_output "$_wanted"; then
+            write_file "$LAST_OUTPUT" "$_wanted" || return 1
+            if ! is_usb "$_wanted"; then write_file "$PREV" "$_wanted" || return 1; fi
+        fi
+        route_trace "activation desired=$_wanted"
     fi
     _native=$(native_output_check) || { say "$_native"; return 1; }
     compat_stage || die "Cannot prepare the compatibility files.  Check the installation and session lock."
@@ -1500,8 +1582,30 @@ cmd_compat() (
             # A power loss or failed start must not schedule another restart.
             rm -f "$COMPAT_SCOPE" || return 1
             write_file "$COMPAT_SCOPE.pending" "$1" || return 1
-            _result=$(sh "$COMPAT_DIR/trial.sh" enable "$_consent" 2>&1) || { rm -f "$COMPAT_SCOPE.pending"; say "$_result"; return 1; }
+            rm -f "$RUN/compat-restarted" "$RUN/compat-rediscovered"
+            _result=$(sh "$COMPAT_DIR/trial.sh" enable "$_consent" 2>&1) || {
+                rm -f "$COMPAT_SCOPE.pending"
+                if [ -f "$RUN/compat-restarted" ] && [ ! -d "$COMPAT_DIR/request" ]; then
+                    _back=$(cat "$LAST_OUTPUT" 2>/dev/null)
+                    if is_usb "$_back"; then _back=$(cat "$PREV" 2>/dev/null); fi
+                    compat_return_output "$_back"
+                fi
+                say "$_result"; return 1
+            }
             mv -f "$COMPAT_SCOPE.pending" "$COMPAT_SCOPE" || return 1
+            _wanted=$(cat "$LAST_OUTPUT" 2>/dev/null)
+            # The add event can precede LG updating its Sound Out setting.
+            # Only observe while this particular synthetic add is outstanding.
+            if [ -f "$RUN/compat-rediscovered" ] && valid_output "$_wanted" && ! is_usb "$_wanted"; then
+                _n=0
+                while [ "$_n" -lt 5 ] && [ ! -f "$RUN/compat-choice" ] && ! is_usb "$(sound_get)" && device; do
+                    sleep 1; _n=$((_n + 1))
+                done
+            fi
+            rm -f "$RUN/compat-rediscovered"
+            compat_return_output "$(cat "$LAST_OUTPUT" 2>/dev/null)"
+            write_file "$RUN/compat-result" completed || return 1
+            route_trace "activation completed output=$(sound_get)"
             say "Compatibility enabled.  Reconnect the device once if LG does not show USB output." ;;
         *) return 1 ;;
     esac
@@ -1525,11 +1629,21 @@ compat_restore() (
         [ -d "$COMPAT_DIR/request" ] || { [ -f "$COMPAT_DIR/app-staged" ] && command -v flock >/dev/null; }; }; then
         exec 8<"$DATA" || return 1
         flock -x 8 || return 1
-        rm -f "$COMPAT_SCOPE" "$COMPAT_SCOPE.pending" || return 1
+        if [ -d "$COMPAT_DIR/request" ]; then
+            secure_run || return 1
+            rm -f "$RUN/compat-rediscovered" "$RUN/compat-choice" "$RUN/compat-track"
+            write_file "$RUN/compat-routing" "$$" || return 1
+            trap 'rm -f "$RUN/compat-routing" "$RUN/compat-track"' EXIT
+            _back=$(cat "$LAST_OUTPUT" 2>/dev/null)
+            if ! valid_output "$_back" || is_usb "$_back"; then _back=$(cat "$PREV" 2>/dev/null); fi
+            route_trace "stock restoration desired=$_back"
+        fi
+        rm -f "$COMPAT_SCOPE" "$COMPAT_SCOPE.pending" "$RUN/compat-result" || return 1
     fi
     [ -d "$COMPAT_DIR/request" ] || return 0
     if [ -f "$COMPAT_DIR/request/app-restore-v1" ] && compat_file trial.sh &&
        sh "$COMPAT_DIR/trial.sh" restore; then
+        compat_return_output "${_back:-}"
         return 0
     fi
     say "Stock audio service restoration is incomplete."
@@ -1881,6 +1995,11 @@ last() {
 
 # At every start, from the hook: one try, never a loop
 cmd_apply() {
+    if [ -f "$COMPAT_SCOPE" ]; then
+        secure_run || return 1
+        if [ ! -d "$RUN/compat-attempt" ]; then : > "$RUN/compat-trace"; fi
+        route_trace "boot apply entry"
+    fi
     [ -n "$(owners)" ] || { say "No owners: nothing to do."; return 0; }
     refresh_copy || return 1
     # Owners whose app was uninstalled
@@ -1920,11 +2039,12 @@ cmd_apply() {
     fi
     write_file "$ADDED" 1
     clean_override
-    note_prev
-    watch_start
     last "on (saved copy: $CLEAN)"
     if [ -f "$COMPAT_SCOPE" ] && has_line "$(owners)" "$APP_ID"; then
         cmd_compat boot
+    else
+        note_prev
+        watch_start
     fi
 }
 
@@ -1934,9 +2054,15 @@ cmd_use() {
     if copying; then say "In speakers + USB, the sound already goes to the speakers and to $DEV_NAME."; return 0; fi
     if ! live_get || ! has_line "$LIVE" "$FLAG"; then die "USB sound is off.  Turn it on first."; fi
     _cur=$(sound_get)
+    if is_usb "$_cur" && compat_routing; then
+        write_file "$LAST_OUTPUT" "$_cur"
+        : > "$RUN/compat-choice"
+    fi
     is_usb "$_cur" && { say "The sound already goes to $DEV_NAME."; return 0; }
     note_prev
     sound_set usb_speaker || die "webOS didn't switch to the USB device."
+    if compat_routing || [ -f "$COMPAT_SCOPE" ]; then write_file "$LAST_OUTPUT" usb_speaker; fi
+    if compat_routing; then : > "$RUN/compat-choice"; fi
     log_change sound-usb "$_cur"
     say "The sound now goes to $DEV_NAME."
 }
@@ -2100,6 +2226,13 @@ status_json() {
     _lr=$(cat "$LAST" 2>/dev/null)
     printf '{"version":%s,"state":%s,"supported":%s,"fails":%s,' \
         "$(js "$VERSION")" "$(js "$STATE")" "$(jb "$LG_OK$COPY_OK")" "$(jl "$FAILS")"
+    _result=$(cat "$RUN/compat-result" 2>/dev/null)
+    case "$_result" in
+        ongoing\ *) if compat_routing; then _result=ongoing; else _result=failed; fi ;;
+        failed|completed) ;;
+        *) _result= ;;
+    esac
+    printf '"compatResult":%s,' "$(js "$_result")"
     _session=false
     if [ -f "$COMPAT_DIR/request/app-restore-v1" ]; then _session=true; fi
     _loaded=false

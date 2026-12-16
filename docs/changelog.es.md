@@ -6,7 +6,7 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 
 ### Added
 
-- **Compatibilidad experimental con la salida USB de LG.**  La pestaña Sonido comprueba el dispositivo y pide confirmación antes de interrumpir el audio para activar la conversión también después de reiniciar.  Tras la activación solicita una vez que se vuelva a detectar la interfaz USB verificada.
+- **Compatibilidad experimental con la salida USB de LG.**  La pestaña Sonido comprueba el dispositivo y pide confirmación antes de interrumpir el audio para activar la conversión también después de reiniciar.  Tras la activación solicita una vez que se vuelva a detectar la interfaz USB verificada.  La pestaña Sonido muestra el resultado de la última activación.  Se guardan por separado la salida seleccionada y la salida que se usa al desconectar el USB.
 
 - **Comprobar la salida.**  El comando de solo lectura `native-output-check` indica si la salida USB de LG está activada.  Altavoces + USB y su opción Solo USB usan la copia de audio.
 

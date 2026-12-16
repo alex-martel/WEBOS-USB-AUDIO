@@ -411,7 +411,17 @@ test_compat_package() {
     cat > "$_assets/compat/trial.sh" <<'CONTROLLER'
 case "$1" in
     check) echo paired ;;
-    enable) echo "$2" >> "$UA_ROOT/confirmed-scope" ;;
+    enable)
+        echo "$2" >> "$UA_ROOT/confirmed-scope"
+        run_dir="$UA_ROOT/tmp/usb-audio"
+        rm -f "$run_dir/compat-track"
+        app="$UA_ROOT/var/lib/webosbrew/usb-audio/usb-audio.sh"
+        sh "$app" status --json > "$UA_ROOT/during.json"
+        echo tv_speaker > "$UA_ROOT/.sound"
+        sh "$app" sound-event tv_speaker_external_arc tv_speaker
+        echo usb_speaker > "$UA_ROOT/.sound"
+        sh "$app" sound-event tv_speaker usb_speaker
+        : > "$run_dir/compat-rediscovered" ;;
     *) exit 2 ;;
 esac
 CONTROLLER
@@ -435,16 +445,47 @@ STAT
     chmod 755 "$T/package-bin/stat"
     PATH="$T/package-bin:$PATH"
     run compat-enable paired
+    check "synthetic USB returned to selected eARC" is "$(sound)" tv_speaker_external_arc
+    check "transient speaker never replaced fallback" is "$(cat "$(DATA)/prev-output")" tv_speaker_external_arc
+    check "activation visible while running" grep -q '"compatResult":"ongoing"' "$UA_ROOT/during.json"
+    json
+    check "completed activation survives reopening" is "$(field compatResult)" '"completed"'
+    plug
+    echo usb_speaker > "$UA_ROOT/.sound"
+    run sound-event tv_speaker_external_arc usb_speaker
+    check "explicit USB remembered separately" is "$(cat "$(DATA)/last-output")" usb_speaker
     check "paired restart consent passed" is "$(cat "$UA_ROOT/confirmed-scope")" --allow-audiod-restart
     restart
+    echo tv_speaker > "$UA_ROOT/.sound"
     run_data apply
+    check "boot restores USB" is "$(sound)" usb_speaker
+    check "boot preserved non-USB fallback" is "$(cat "$(DATA)/prev-output")" tv_speaker_external_arc
     run_data apply
     check "one extra activation per boot" is "$(wc -l < "$UA_ROOT/confirmed-scope" | tr -d ' ')" 2
+    unplug
+    echo tv_speaker > "$UA_ROOT/.sound"
+    run sound-event usb_speaker tv_speaker
+    check "physical unplug uses original fallback" is "$(sound)" tv_speaker_external_arc
+    plug
+    restart
+    echo tv_speaker > "$UA_ROOT/.sound"
+    run_data apply
+    check "boot with eARC preference restores eARC" is "$(sound)" tv_speaker_external_arc
+    echo external_optical > "$UA_ROOT/.sound"
+    run sound-event tv_speaker_external_arc external_optical
+    restart
+    echo tv_speaker > "$UA_ROOT/.sound"
+    FAKE_SOUND_FAIL=1 run_data apply
+    check "unavailable output leaves working session" is "$RC" 0
+    check "unavailable route preserved" is "$(cat "$(DATA)/last-output")" external_optical
+    check "unavailable output diagnosed" grep -q 'output unavailable external_optical' "$UA_ROOT/tmp/usb-audio/compat-trace"
     restart
     echo single > "$(DATA)/compat-scope"
     run_data apply
     check "changed restart scope refused" is "$RC" 1
-    check "scope mismatch did not restart" is "$(wc -l < "$UA_ROOT/confirmed-scope" | tr -d ' ')" 2
+    check "scope mismatch did not restart" is "$(wc -l < "$UA_ROOT/confirmed-scope" | tr -d ' ')" 4
+    json
+    check "failure visible after reopen" is "$(field compatResult)" '"failed"'
     run compat-off
     check "Off forgets consent" test ! -e "$(DATA)/compat-scope"
     : > "$UA_ROOT/confirmed-scope"
@@ -482,7 +523,11 @@ STAT
     chmod 600 "$_cr/trial.sh"
     json
     check "restore action available" is "$(field compatSession)" true
+    echo usb_speaker > "$(DATA)/last-output"
+    echo tv_speaker_external_arc > "$(DATA)/prev-output"
+    echo tv_speaker > "$UA_ROOT/.sound"
     run compat-off
+    check "disable restores saved fallback even from transient speaker" is "$(sound)" tv_speaker_external_arc
     check "compatibility Off succeeded" is "$RC" 0
     check "compatibility Off preserved main owner" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
     json
@@ -1228,6 +1273,9 @@ test_manual_trial() {
     sed '/^# Manual entry point/,$d' "$ROOT/native/trial.sh" > "$T/test.sh"
     cat >> "$T/test.sh" <<'TEST'
 base=$PWD
+watch_run=$base/watch
+mkdir -p "$watch_run"
+: > "$watch_run/compat-trace"
 asound=$UA_ROOT/proc/asound
 sysfs=$base/sys
 manifest=$UA_ROOT/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/appinfo.json
@@ -1362,6 +1410,8 @@ TEST
     echo DEVTYPE=usb_interface > "$_int/uevent"
     : > "$T/sleeps"
     check "supervised trial" _trial ok
+    check "quiet wait trace" grep -q 'quiet-window wait=0 begin' "$T/watch/compat-trace"
+    check "rediscovery trace" grep -q 'udev rediscovery sent' "$T/watch/compat-trace"
     check "stable service only waits for launch" is "$(cat "$T/sleeps")" 1
     check "one add event to validated interface" is "$(cat "$T/events")" "trigger
 --action=add

@@ -30,6 +30,13 @@ blocked() {
     exit 1
 }
 
+trace() {
+    [ -f "$watch_run/compat-trace" ] || return 0
+    [ "$(wc -c < "$watch_run/compat-trace")" -lt 16384 ] || return 0
+    read -r trace_time _ < /proc/uptime || return 0
+    printf '%s %s\n' "$trace_time" "$*" >> "$watch_run/compat-trace" || :
+}
+
 prop() { systemctl show "$unit" -p "$1" --value; }
 
 # A paired restart requires consent for the observed audiod dependency.
@@ -129,7 +136,9 @@ runtime_check() {
     alsa=$(mapped_file '/libasound\.so\.2(\.[0-9]+)*$') || blocked 'Cannot verify the mapped ALSA library.'
     loader=$(mapped_file '/(ld-linux\.so\.3|ld-[0-9.]+\.so)$') || blocked 'Cannot verify the mapped ARM loader.'
     libc=$(mapped_file '/(libc\.so\.6|libc-[0-9.]+\.so)$') || blocked 'Cannot verify the mapped C library.'
+    trace "probe begin"
     probe_runtime "/proc/$pid/environ" "$hook" "$alsa" "$loader" "$libc" || blocked 'The loader or ALSA runtime check failed.'
+    trace "probe end"
     [ "$pid" = "$(prop MainPID)" ] || blocked 'audiooutputd changed during the check.'
 }
 
@@ -149,6 +158,7 @@ check_owner() {
 }
 
 preflight() {
+    trace "preflight begin"
     verify_artifacts
     check_restart_scope
     [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] ||
@@ -186,6 +196,7 @@ preflight() {
     checked_pid=$pid
     runtime_check
     [ "$pid" = "$checked_pid" ] || blocked 'Service changed during preflight.'
+    trace "preflight end"
 }
 
 select_endpoint() {
@@ -209,6 +220,7 @@ select_endpoint() {
 }
 
 disarm() {
+    trace "disarm begin"
     # The launcher can consume the ticket between the test and rmdir.
     if [ -d ticket ]; then rmdir ticket 2>/dev/null || :; fi
     [ ! -e ticket ] && [ ! -L ticket ] || return 1
@@ -216,8 +228,13 @@ disarm() {
         [ ! -L "$conf" ] && [ "$conf" -ef override ] || return 1
         rm "$conf" || return 1
     fi
-    if ! stock_unit; then systemctl daemon-reload || return 1; fi
-    stock_unit
+    if ! stock_unit; then
+        trace "disarm daemon-reload begin"
+        systemctl daemon-reload || return 1
+        trace "disarm daemon-reload end"
+    fi
+    stock_unit || return 1
+    trace "disarm end"
 }
 
 restore() {
@@ -303,6 +320,7 @@ quiet_snapshot() (
 )
 
 quiet_window() {
+    trace "quiet-window calculation"
     baseline=$(quiet_snapshot) || blocked 'Cannot verify the active services and their start limits.'
     clock_us=$(monotonic_usec 2>/dev/null) || clock_us=''
     wait_s=$(printf '%s\n' "$baseline" | awk -v now="$clock_us" '
@@ -311,7 +329,9 @@ quiet_window() {
               now !~ /^[1-9][0-9]*$/ || t !~ /^[1-9][0-9]*$/ || t+0 > now+0) unknown=1
           else if (t+0 > latest) latest=t+0 }
         END { left=11-int((now-latest)/1000000); print unknown ? 11 : (left>0 ? left : 0) }')
+    trace "quiet-window wait=$wait_s begin"
     if [ "$wait_s" -gt 0 ]; then sleep "$wait_s"; fi
+    trace "quiet-window wait end"
     verify_quiet_scope
 }
 
@@ -352,7 +372,9 @@ start() {
     trap finish EXIT
     trap 'exit 1' INT TERM HUP
     : > app-restore-v1
+    trace "watcher readiness begin"
     watch_ready || blocked 'The installed USB Audio watcher cannot supervise this session.'
+    trace "watcher ready"
     check_owner
     stock_unit || blocked 'The stock service changed during confirmation.'
     read -r now _ < /proc/uptime
@@ -366,8 +388,11 @@ UNIT
         mkdir -m 755 "$drop"
         : > created-drop
     fi
+    rm -f "$watch_run/compat-track"
     ln override "$conf"
+    trace "activation daemon-reload begin"
     systemctl daemon-reload
+    trace "activation daemon-reload end"
     [ "$(prop DropInPaths)" = "$conf" ]
     check_restart_scope
     [ "$(prop MainPID)" = "$pid" ]
@@ -380,18 +405,30 @@ UNIT
     if [ "$allow_audiod" = yes ]; then : > paired; fi
     : > attempted
     mkdir ticket
+    trace "controlled restart begin"
+    if [ -f "$watch_run/compat-routing" ]; then : > "$watch_run/compat-restarted"; fi
     systemctl restart "$unit"
+    trace "controlled restart end"
     # Type=simple can return before the shell has claimed its ticket.
     sleep 1
     disarm
+    trace "loaded-hook verification begin"
     running "$stock:$hook" 1
+    trace "loaded-hook verified"
     if [ "$allow_audiod" = yes ]; then
         systemctl is-active --quiet audiod.service
     fi
     watch_attached || blocked 'The USB Audio watcher exited during activation.'
     : > live
     trap - EXIT HUP INT TERM
-    rediscover || echo 'If LG does not show the USB output, reconnect the headset once.'
+    trace "udev rediscovery begin"
+    if rediscover; then
+        if [ -f "$watch_run/compat-routing" ]; then : > "$watch_run/compat-rediscovered"; fi
+        trace "udev rediscovery sent"
+    else
+        trace "udev rediscovery skipped or failed"
+        echo 'If LG does not show the USB output, reconnect the headset once.'
+    fi
     echo 'Library loaded.  Use the Sound tab to turn compatibility off.'
 }
 

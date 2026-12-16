@@ -6,7 +6,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 ### Added
 
-- **Experimental native USB compatibility.**  The Sound tab can check a connected device and enable format conversion on LG’s USB output after each TV restart.  It asks before interrupting audio.  After activation it requests rediscovery of the verified USB interface once.
+- **Experimental native USB compatibility.**  The Sound tab can check a connected device and enable format conversion on LG’s USB output after each TV restart.  It asks before interrupting audio.  After activation it requests rediscovery of the verified USB interface once.  The Sound tab shows the last activation result.  Compatibility remembers the selected output separately from the unplug fallback.
 
 - **Check the output mode.**  The read-only `native-output-check` command reports whether LG's USB output is enabled.  Speakers + USB and its USB only option both use the audio copier.
 

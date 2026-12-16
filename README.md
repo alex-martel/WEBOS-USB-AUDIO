@@ -312,7 +312,7 @@ For a headset or DAC that cannot play 16-bit audio, choose **LG's USB output** u
 
 If you plug the dongle in after the startup check, open the Sound tab and enable compatibility manually.  Once the library is loaded, unplugging leaves it loaded.  On the next USB playback open it checks the connected device again.  Ordinary unplug and reconnect still need hardware validation.
 
-The integrated controls have been tested offline.  Hardware playback was demonstrated with the earlier supervised build on an OLED65C3PUA.
+Compatibility remembers the selected Sound Out separately from the non-USB output used for unplug and Off.  The Sound tab shows the last activation result when you reopen the app.  For timing and route transitions from the latest activation, read `/tmp/usb-audio/compat-trace` before rebooting.  Boot routing and launcher flicker still need hardware validation.  Hardware playback was demonstrated with the earlier supervised build on an OLED65C3PUA.
 
 
 ## Over SSH
