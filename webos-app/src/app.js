@@ -219,13 +219,23 @@
         } else if (d.present) {
             f += row(T('USB device'), '<span class="dev">' + esc(d.name) + '<small>' + esc(fmt(d)) + (d.card ? '  ·  ' + esc(T('card {n}', { n: d.card })) : '') + '</small></span>');
             // The TV keeps the stream open while it's the Sound Out, even with nothing playing
-            if (!copy && d.sixteenBit === false) {
+            if (s.compatSession) {
+                f += row(T('Experimental native USB compatibility'), esc(s.compatLoaded ? T('Library loaded') : T('Session requested')));
+            } else if (!copy && d.sixteenBit === false) {
                 f += row(T('Sound to it'), esc(T('No: it doesn\'t take 16-bit sound')), 'warn');
             } else {
                 f += row(T('Sound to it'), d.playing ? esc(T('Yes')) : esc(T('No, not the Sound Out')), d.playing ? 'ok' : 'dim');
             }
         } else if (on) {
             f += row(T('USB device'), esc(T('none plugged in')), 'dim');
+        }
+        if (s.compatResult) {
+            var result = s.compatResult === 'completed' ? T('Activation completed') :
+                (s.compatResult === 'ongoing' ? T('Activation in progress') : T('Activation failed'));
+            f += row(T('Last compatibility activation'), esc(result), s.compatResult === 'failed' ? 'warn' : 'dim');
+        }
+        if (s.compatRemembered && !s.compatSession) {
+            f += row(T('Experimental native USB compatibility'), esc(T('Enabled for next TV restart')), 'dim');
         }
         if (s.state !== 'unavailable') {
             var at = s.state === 'lg' ? T('LG turns it on') : (s.hook ? T('Yes') : T('Off'));
@@ -250,7 +260,10 @@
             else { tips.push(['tip', T('The USB volume is separate from the TV\'s: set it here with ◀ ▶, or let it follow the TV volume.')]); }
             if (!cp.feedFound) { tips.push(['tip', T('Silence?  Play something, then use Find the TV\'s sound.')]); }
         }
-        if (!copy && d.present && d.sixteenBit === false) {
+        if (copy && s.lgSupported && d.present && d.sixteenBit === false) {
+            tips.push(['', T('To try native USB compatibility, choose LG’s USB output under Output.')]);
+        }
+        if (!s.compatSession && !copy && d.present && d.sixteenBit === false) {
             tips.push(['', T('{name} only takes {f}, and LG\'s USB output only sends 16-bit sound, so it stays silent there.  Speakers + USB plays to it: Output, below.', { name: d.name, f: d.formats })]);
         }
         if (on && !copy && s.usbOutput) { tips.push(['tip', T('Sound Mode and the equalizer show "Not Supported" on this output.  That\'s LG\'s, the same as on the OLED Flex.')]); }
@@ -290,6 +303,8 @@
             (both ? T('LG\'s USB output.  OK switches to speakers + USB') : T('LG\'s USB output'));
         $('use-row').style.display = copy ? 'none' : '';
         document.querySelector('[data-action="where"]').style.display = copy ? 'none' : '';
+        $('compat-row').style.display = on && !copy && d.present && d.sixteenBit === false && !s.compatSession ? '' : 'none';
+        $('compat-off-row').style.display = s.compatSession || s.compatRemembered ? '' : 'none';
         var showCopy = copy && on;
         $('vol-row').style.display = showCopy ? '' : 'none';
         $('delay-row').style.display = showCopy ? '' : 'none';
@@ -581,7 +596,35 @@
         eqDraw();
     }
 
+    function restoreNotice(s) {
+        return s && s.compatSession ? p(esc(T('Restoring normal audio briefly interrupts sound.  The TV may also restart its main audio service.'))) : '';
+    }
     var actions = {
+        compat: function () {
+            busy = true;
+            working(T('Checking compatibility'));
+            runScript('compat-check', function (ok, out, err) {
+                busy = false;
+                var scope = (out || '').replace(/^\s+|\s+$/g, '');
+                if (!ok || (scope !== 'single' && scope !== 'paired')) {
+                    message(T('Compatibility unavailable'), pre(TS(out || err || '')));
+                    return;
+                }
+                confirm(T('Experimental native USB compatibility'),
+                    p(esc(scope === 'paired' ? T('Enabling and turning this off briefly restart both TV audio services.') :
+                        T('Enabling and turning this off briefly restart the USB audio service.'))) +
+                    p(esc(T('Also allow this interruption once after each TV restart.  Pause playback and lower the volume before enabling.'))),
+                    function () {
+                        act(T('Experimental native USB compatibility'), 'compat-enable ' + scope, function (done, text) {
+                            message(done && state && state.compatLoaded ? T('Library loaded') : T('Compatibility unavailable'), pre(text));
+                        });
+                    });
+            });
+        },
+        compatoff: function () {
+            confirm(T('Turn off native USB compatibility'), restoreNotice(state),
+                function () { act(T('Turn off native USB compatibility'), 'compat-off'); });
+        },
         main: function () {
             var s = state;
             if (!s || s.state === 'unavailable') {
@@ -595,7 +638,7 @@
             if (s.state === 'on') {
                 var others = (s.owners || []).filter(function (o) { return o !== 'org.ohmybahgosh.usbaudio' && o !== 'ssh'; });
                 confirm(T('Turn USB sound off?'),
-                    (s.usbOutput ? p(esc(T('The sound goes back to {out} first, so nothing goes quiet.', { out: outName(s.prevOutput || 'tv_speaker') }))) : '') +
+                    restoreNotice(s) + (s.usbOutput ? p(esc(T('The sound goes back to {out} first, so nothing goes quiet.', { out: outName(s.prevOutput || 'tv_speaker') }))) : '') +
                     (others.length ? p(esc(T('{who} also uses it, so it stays on until {who} turns it off too.', { who: others.map(ownerName).join(', ') }))) :
                         p(esc(s.output === 'copy' ? T('The copy stops, and the TV is back to how LG ships it.') : T('USB Device leaves LG\'s Sound Out menu, and the TV is back to how LG ships it.')))),
                     function () { act(T('Turning USB sound off'), 'off'); });
@@ -646,7 +689,7 @@
             confirm(to === 'copy' ? T('Switch to speakers + USB?') : T('Switch to LG\'s USB output?'),
                 to === 'copy' ?
                     p(esc(T('The TV keeps playing through its own Sound Out, and the USB device gets a copy of the sound.  Its volume is set here, not with the remote, and it can be a little behind the picture: Audio delay lines it up.'))) +
-                    p(esc(T('LG\'s own USB output is switched off for this.'))) :
+                    p(esc(T('LG\'s own USB output is switched off for this.'))) + restoreNotice(s) :
                     p(esc(T('The USB device becomes the TV\'s Sound Out when it\'s plugged in: the remote\'s volume and LG\'s lip sync work, and the speakers go quiet.'))),
                 function () { act(T('Switching'), 'output ' + to); });
         },
@@ -820,6 +863,7 @@
     // An update error code in plain words
     function updErr(e) {
         return {
+            'compat-restore': TS('Stock audio service restoration is incomplete.'),
             'no-node': T('this TV has no Node.js to check with'),
             'bad-signature': T('the release isn\'t signed with the project\'s key, so it wasn\'t trusted'),
             'unexpected-url': T('the release points somewhere it shouldn\'t, so it wasn\'t trusted'),
@@ -864,7 +908,7 @@
         }
         confirm(T('Update to v{v}?', { v: upd.latest }),
             (upd.notesLang ? notesHtml(upd.notesLang, true) : (upd.notes ? notesHtml(upd.notes) : '')) +
-            p(esc(T('The Homebrew Channel downloads and installs it, after checking it\'s the signed release.  The app closes and opens again.  USB sound stays as it is the whole time.'))),
+            (state && state.compatSession ? restoreNotice(state) : p(esc(T('The Homebrew Channel downloads and installs it, after checking it\'s the signed release.  The app closes and opens again.  USB sound stays as it is the whole time.')))),
             function () {
                 busy = true;
                 working(T('Updating to v{v}', { v: upd.latest }));

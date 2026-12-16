@@ -401,6 +401,203 @@ test_off_tivibro() {
     check "now off" live_is_stock
     check "hook gone" test ! -e "$(HOOK)"
 }
+test_compat_package() {
+    setup26
+    app_install
+    run output lg
+    run on --owner org.ohmybahgosh.usbaudio
+    _assets="$UA_ROOT$APPD/org.ohmybahgosh.usbaudio/assets"
+    mkdir "$_assets/compat"
+    cat > "$_assets/compat/trial.sh" <<'CONTROLLER'
+case "$1" in
+    check) echo paired ;;
+    enable)
+        echo "$2" >> "$UA_ROOT/confirmed-scope"
+        run_dir="$UA_ROOT/tmp/usb-audio"
+        rm -f "$run_dir/compat-track"
+        app="$UA_ROOT/var/lib/webosbrew/usb-audio/usb-audio.sh"
+        sh "$app" status --json > "$UA_ROOT/during.json"
+        echo tv_speaker > "$UA_ROOT/.sound"
+        sh "$app" sound-event tv_speaker_external_arc tv_speaker
+        echo usb_speaker > "$UA_ROOT/.sound"
+        sh "$app" sound-event tv_speaker usb_speaker
+        : > "$run_dir/compat-rediscovered" ;;
+    *) exit 2 ;;
+esac
+CONTROLLER
+    touch "$_assets/compat/hook.so" "$_assets/compat/probe"
+    (cd "$_assets/compat" && sha256sum hook.so probe trial.sh && cd .. && sha256sum ua.js) > "$_assets/compat/artifacts.sha256"
+    check "default stages nothing" test ! -e "$UA_ROOT/run/ua-trial"
+    mkdir -p "$UA_ROOT/run"
+    run compat-check
+    check "available restart scope" is "$OUT" paired
+    check "check did not enable" test ! -e "$UA_ROOT/confirmed-scope"
+    run compat-enable
+    check "scope required" is "$RC" 2
+    # In CI the fake TV directory is owned by the test user.
+    mkdir "$T/package-bin"
+    _stat=$(command -v stat)
+    cat > "$T/package-bin/stat" <<STAT
+#!/bin/sh
+if [ "\$3" = "$UA_ROOT/run/ua-trial" ]; then printf '0:'; exec "$_stat" -c %a "\$3"; fi
+exec "$_stat" "\$@"
+STAT
+    chmod 755 "$T/package-bin/stat"
+    PATH="$T/package-bin:$PATH"
+    run compat-enable paired
+    check "synthetic USB returned to selected eARC" is "$(sound)" tv_speaker_external_arc
+    check "transient speaker never replaced fallback" is "$(cat "$(DATA)/prev-output")" tv_speaker_external_arc
+    check "activation visible while running" grep -q '"compatResult":"ongoing"' "$UA_ROOT/during.json"
+    json
+    check "completed activation survives reopening" is "$(field compatResult)" '"completed"'
+    plug
+    echo usb_speaker > "$UA_ROOT/.sound"
+    run sound-event tv_speaker_external_arc usb_speaker
+    check "explicit USB remembered separately" is "$(cat "$(DATA)/last-output")" usb_speaker
+    check "paired restart consent passed" is "$(cat "$UA_ROOT/confirmed-scope")" --allow-audiod-restart
+    restart
+    echo tv_speaker > "$UA_ROOT/.sound"
+    run_data apply
+    check "boot restores USB" is "$(sound)" usb_speaker
+    check "boot preserved non-USB fallback" is "$(cat "$(DATA)/prev-output")" tv_speaker_external_arc
+    run_data apply
+    check "one extra activation per boot" is "$(wc -l < "$UA_ROOT/confirmed-scope" | tr -d ' ')" 2
+    unplug
+    echo tv_speaker > "$UA_ROOT/.sound"
+    run sound-event usb_speaker tv_speaker
+    check "physical unplug uses original fallback" is "$(sound)" tv_speaker_external_arc
+    plug
+    restart
+    echo tv_speaker > "$UA_ROOT/.sound"
+    run_data apply
+    check "boot with eARC preference restores eARC" is "$(sound)" tv_speaker_external_arc
+    echo external_optical > "$UA_ROOT/.sound"
+    run sound-event tv_speaker_external_arc external_optical
+    restart
+    echo tv_speaker > "$UA_ROOT/.sound"
+    FAKE_SOUND_FAIL=1 run_data apply
+    check "unavailable output leaves working session" is "$RC" 0
+    check "unavailable route preserved" is "$(cat "$(DATA)/last-output")" external_optical
+    check "unavailable output diagnosed" grep -q 'output unavailable external_optical' "$UA_ROOT/tmp/usb-audio/compat-trace"
+    restart
+    echo single > "$(DATA)/compat-scope"
+    run_data apply
+    check "changed restart scope refused" is "$RC" 1
+    check "scope mismatch did not restart" is "$(wc -l < "$UA_ROOT/confirmed-scope" | tr -d ' ')" 4
+    json
+    check "failure visible after reopen" is "$(field compatResult)" '"failed"'
+    run compat-off
+    check "Off forgets consent" test ! -e "$(DATA)/compat-scope"
+    : > "$UA_ROOT/confirmed-scope"
+    echo corrupt >> "$_assets/compat/hook.so"
+    run compat-enable single
+    check "damaged package refused" is "$RC" 1
+    check "failed check did not activate" test ! -s "$UA_ROOT/confirmed-scope"
+}
+test_compat_cleanup() {
+    app_install
+    feeds_c2
+    run on --owner org.ohmybahgosh.usbaudio
+    printf 'app.tivibro.tv\n' >> "$(DATA)/owners"
+    _cr="$UA_ROOT/run/ua-trial"
+    mkdir -p "$_cr/request" "$T/bin"
+    chmod 700 "$_cr" "$_cr/request"
+    : > "$_cr/request/app-restore-v1"
+    cat > "$_cr/trial.sh" <<'RESTORE'
+[ "$1" = restore ] || exit 1
+echo restore >> "$UA_ROOT/restores"
+[ -e "$UA_ROOT/refuse" ] && exit 1
+rm -f "$UA_ROOT/run/ua-trial/request/app-restore-v1" "$UA_ROOT/run/ua-trial/request/watch-ready" "$UA_ROOT/run/ua-trial/request/live"
+rmdir "$UA_ROOT/run/ua-trial/request"
+RESTORE
+    # The fake TV's files belong to the CI user.  Report their actual modes
+    # with the simulated root uid for just the two controller paths.
+    _stat=$(command -v stat)
+    cat > "$T/bin/stat" <<STAT
+#!/bin/sh
+case "\$3" in "$_cr"|"$_cr/request"|"$_cr/probe"|"$_cr/trial.sh") printf '0:'; exec "$_stat" -c %a "\$3" ;; esac
+exec "$_stat" "\$@"
+STAT
+    chmod 755 "$T/bin/stat"
+    PATH="$T/bin:$PATH"
+    chmod 600 "$_cr/trial.sh"
+    json
+    check "restore action available" is "$(field compatSession)" true
+    echo usb_speaker > "$(DATA)/last-output"
+    echo tv_speaker_external_arc > "$(DATA)/prev-output"
+    echo tv_speaker > "$UA_ROOT/.sound"
+    run compat-off
+    check "disable restores saved fallback even from transient speaker" is "$(sound)" tv_speaker_external_arc
+    check "compatibility Off succeeded" is "$RC" 0
+    check "compatibility Off preserved main owner" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
+    json
+    check "restore action hidden" is "$(field compatSession)" false
+    mkdir -m 700 "$_cr/request"
+    : > "$_cr/request/app-restore-v1"
+    rm "$UA_ROOT/restores"
+    chmod 666 "$_cr/trial.sh"
+    run off
+    check "writable controller refused" is "$RC" 1
+    check "untrusted controller never executed" test ! -e "$UA_ROOT/restores"
+    chmod 600 "$_cr/trial.sh"
+    : > "$UA_ROOT/refuse"
+    run output copy
+    check "copier blocked after failed restoration" is "$RC" 1
+    check "copier never started" test ! -f "$(DATA)/copying"
+    run off
+    check "owner retained on restore failure" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
+    rm "$UA_ROOT/refuse"
+    run off
+    check "shared Off restored compatibility" is "$RC" 0
+    check "other owner preserved" is "$(cat "$(DATA)/owners")" app.tivibro.tv
+    check "session removed" test ! -d "$_cr/request"
+
+    # The cached script must still reach restoration after the app disappears.
+    run on --owner org.ohmybahgosh.usbaudio
+    mkdir -m 700 "$_cr/request"
+    : > "$_cr/request/app-restore-v1"
+    mkdir -p "$UA_ROOT$APPD/app.tivibro.tv"
+    echo '{}' > "$UA_ROOT$APPD/app.tivibro.tv/appinfo.json"
+    cat > "$_cr/probe" <<'PROBE'
+#!/bin/sh
+[ "$1" = watch-input ] || exit 1
+exec python3 -c 'import select,sys; sys.exit(0 if select.select([0], [], [], 0.1)[0] else 10)'
+PROBE
+    chmod 700 "$_cr/probe"
+    FAKE_SUB_HOLD=1 $SH "$(DATA)/usb-audio.sh" watch > "$T/watch.out" 2>&1 &
+    _watch=$!
+    _w=0
+    while [ ! -s "$_cr/request/watch-ready" ] && [ "$_w" -lt 50 ]; do sleep 0.1; _w=$((_w + 1)); done
+    check "watcher acknowledged its session" test -s "$_cr/request/watch-ready"
+    : > "$_cr/request/live"
+    if [ -p "$UA_ROOT/tmp/usb-audio/watch.fifo" ]; then
+        printf '{"soundOutput":"external_optical"}\n' > "$UA_ROOT/tmp/usb-audio/watch.fifo"
+    fi
+    _w=0
+    while ! grep -qx external_optical "$(DATA)/prev-output" && [ "$_w" -lt 50 ]; do sleep 0.1; _w=$((_w + 1)); done
+    check "active session preserved Sound Out subscription" grep -qx external_optical "$(DATA)/prev-output"
+    date +%s > "$(DATA)/updating.org.ohmybahgosh.usbaudio"
+    rm "$UA_ROOT$APPD/org.ohmybahgosh.usbaudio/appinfo.json"
+    sleep 0.3
+    check "update grace kept live session" test -e "$_cr/request/live"
+    rm "$(DATA)/updating.org.ohmybahgosh.usbaudio"
+    _w=0
+    while [ -d "$_cr/request" ] && [ "$_w" -lt 50 ]; do sleep 0.1; _w=$((_w + 1)); done
+    check "idle Sound Out watcher restored stock" test ! -d "$_cr/request"
+    kill "$_watch" 2>/dev/null
+    wait "$_watch" 2>/dev/null
+    mkdir -m 700 "$_cr/request"
+    : > "$_cr/request/app-restore-v1"
+    : > "$UA_ROOT/refuse"
+    OUT=$($SH "$(DATA)/usb-audio.sh" apply 2>&1); RC=$?
+    check "uninstall failure reported" is "$RC" 1
+    check "uninstall retained recovery owner" grep -qx org.ohmybahgosh.usbaudio "$(DATA)/owners"
+    rm "$UA_ROOT/refuse"
+    OUT=$($SH "$(DATA)/usb-audio.sh" apply 2>&1); RC=$?
+    check "uninstall restored through cached script" is "$RC" 0
+    check "uninstall removed session" test ! -d "$_cr/request"
+    check "uninstall preserved shared owner" is "$(cat "$(DATA)/owners")" app.tivibro.tv
+}
 test_owner_bad() {
     run on --owner '../x'
     check "refused" is "$RC" 1
@@ -1013,6 +1210,261 @@ dac_no16() {
     usb_dac
     sed -i "/^Playback:/,/^Capture:/s/Format: S16_LE/Format: ${1:-S24_3LE}/" "$UA_ROOT/proc/asound/card2/stream0"
 }
+playback_status() {
+    "$NODE0" "$ROOT/ua.js" playback < "$UA_ROOT/proc/asound/card2/stream0"
+}
+test_playback_formats() {
+    usb_dac
+    check "native stereo" is "$(playback_status)" nativeSupported
+    dac_no16 S24_3LE
+    check "16-bit capture only" is "$(playback_status)" conversionCandidate
+    cp "$FIX/compat/mixed" "$UA_ROOT/proc/asound/card2/stream0"
+    check "partial 16-bit playback" is "$(playback_status)" s16Advertised
+    : > "$UA_ROOT/proc/asound/card2/stream0"
+    check "missing format data" is "$(playback_status)" capabilitiesUnknown
+}
+test_native_output_check() {
+    setup26
+    feeds_c2
+    dac_no16
+    run native-output-check
+    check "native switch off" is "$RC" 1
+    check "native switch hint" has "Turn on LG's USB output first."
+    run on
+    run native-output-check
+    check "automatic copy refused" is "$RC" 1
+    check "copy mode explained" has "USB only also uses Speakers + USB."
+    run output lg
+    run native-output-check
+    check "native switch on" is "$RC" 0
+    check "native switch readback" has "LG's USB output is enabled."
+}
+test_probe_path() {
+    sed '/^# Manual entry point/,$d' "$ROOT/native/trial.sh" > "$T/check.sh"
+    cat >> "$T/check.sh" <<'TEST'
+base=$PWD
+systemctl() { [ "$1" = show-environment ] && cat manager; }
+export LD_LIBRARY_PATH=/caller
+probe_runtime service hook alsa loader libc
+TEST
+    cat > "$T/probe" <<'PROBE'
+#!/bin/sh
+printf '%s\n' "${LD_LIBRARY_PATH-unset}" "$*" > result
+PROBE
+    chmod +x "$T/probe"
+    (cd "$T" || exit 1
+     printf 'OTHER=value\nLD_LIBRARY_PATH=/fake\000LD_LIBRARY_PATH=/vendor/lib:/board/lib\000' > service
+     echo LD_LIBRARY_PATH=/vendor/lib:/board/lib > manager
+     $SH check.sh && [ "$(cat result)" = "/vendor/lib:/board/lib
+hook alsa loader libc" ] || exit 1
+     rm result
+     echo LD_LIBRARY_PATH=/different > manager
+     if $SH check.sh || [ -e result ]; then exit 1; fi
+     : > service
+     : > manager
+     $SH check.sh && [ "$(cat result)" = "unset
+hook alsa loader libc" ])
+    check "probe uses verified service path and preserves identity arguments" is "$?" 0
+}
+test_manual_trial() {
+    # Exercise the standalone functions with fake paths and no service manager.
+    usb_dac
+    cp "$ROOT/ua.js" "$ROOT/usb-audio.sh" "$T/"
+    sed '/^# Manual entry point/,$d' "$ROOT/native/trial.sh" > "$T/test.sh"
+    cat >> "$T/test.sh" <<'TEST'
+base=$PWD
+watch_run=$base/watch
+mkdir -p "$watch_run"
+: > "$watch_run/compat-trace"
+asound=$UA_ROOT/proc/asound
+sysfs=$base/sys
+manifest=$UA_ROOT/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/appinfo.json
+shared=$base/shared
+mkdir -p "$shared"
+echo org.ohmybahgosh.usbaudio > "$shared/owners"
+drop=$base/drop
+conf=$drop/trial.conf
+hook=$base/hook.so
+pid=1234
+prop() {
+    case $1 in
+        MainPID) echo "$pid" ;;
+        DropInPaths) if [ -e "$conf" ]; then echo "$conf"; fi ;;
+        NeedDaemonReload) echo no ;;
+        Type) echo simple ;;
+        Restart) echo on-failure ;;
+        Environment) echo "LD_PRELOAD=$stock" ;;
+        ExecStart) echo "{ path=$exe ; argv[]=$exe${extra:-} ; ignore_errors=no ; start_time=[n/a] ; status=0/0 }" ;;
+    esac
+}
+stock_unit
+if extra=' --unexpected' stock_unit; then exit 1; fi
+running() { [ "$(cat "$base/state")" = "$2" ]; }
+monotonic_usec() { echo 20000000; }
+sleep() { echo "$1" >> "$base/sleeps"; }
+udevadm() { printf '%s\n' "$@" >> "$base/events"; [ "$scenario" != udev_failed ]; }
+rmdir() {
+    # Simulate the launcher winning the race immediately before removal.
+    if [ "$1" = ticket ] && [ "$scenario" = paired ]; then
+        command rmdir ticket || return 1
+    fi
+    command rmdir "$@"
+}
+systemctl() {
+    case $1 in
+        show)
+            if [ "$4" = ActiveState ]; then
+                timestamp=1000000
+                if [ "$2" = audiod.service ]; then
+                    case "$scenario" in
+                        paired_recent) timestamp=17000000 ;;
+                        paired_unknown) timestamp=unknown ;;
+                        paired_changed) [ ! -e "$conf" ] || timestamp=20000000 ;;
+                    esac
+                fi
+                printf '%s\n' ActiveState=active MainPID=1234 InvocationID=abcdabcdabcdabcdabcdabcdabcdabcd \
+                    StartLimitIntervalUSec=10s StartLimitBurst=5 "ActiveEnterTimestampMonotonic=$timestamp"
+                return
+            fi
+            if [ "$scenario" = restore_changed ] && [ -f attempted ] && [ "$5" = RequiredBy ]; then
+                echo 'RequiredBy=other.service'
+                return 0
+            fi
+            case "$scenario:$2:$5" in
+                dependent:audiooutputd.service:RequiredBy|extra:audiooutputd.service:RequiredBy|paired*:audiooutputd.service:RequiredBy|restore_paired:audiooutputd.service:RequiredBy) echo 'RequiredBy=audiod.service' ;;
+                extra:audiod.service:RequiredBy) echo 'RequiredBy=other.service' ;;
+                unknown:*:BoundBy) return 0 ;;
+                *) echo "$5=" ;;
+            esac ;;
+        daemon-reload|is-active) return 0 ;;
+        restart)
+            echo restart >> "$base/log"
+            if [ -e "$conf" ]; then
+                grep -Fq "unset PWD SHLVL; exec $exe" "$conf" || return 1
+                [ -d ticket ] || return 1
+                [ "$(cat "$base/selection")" = session ] || return 1
+                if [ "$allow_audiod" = yes ]; then
+                    mv "$asound/card2" "$base/old-$scenario"
+                    cp -R "$base/old-$scenario" "$asound/card2"
+                fi
+                echo 1 > "$base/state"
+                [ "$scenario" != failed ]
+            else
+                [ ! -e "$base/selection" ] && [ "$scenario" != restore_broken ] || return 1
+                echo 0 > "$base/state"
+            fi ;;
+        *) return 1 ;;
+    esac
+}
+watch_ready() { [ "$scenario" != no_watcher ]; }
+watch_attached() { return 0; }
+preflight() { check_restart_scope; [ "$scenario" != blocked ]; }
+if [ "$scenario" = artifacts ]; then verify_artifacts; exit; fi
+if [ "$scenario" = fake_lock ]; then flock() { return 0; }; fi
+lock_session start
+case "$scenario" in retry|restore_*) cd request; restore; exit ;; esac
+start
+TEST
+    _card="$UA_ROOT/proc/asound/card2"
+    echo Device > "$_card/id"
+    _trial() {
+        (cd "$T" || exit 1
+         export scenario="$1"
+         shift
+         if [ "$scenario" != cancelled ] && [ "$#" = 0 ]; then set -- --restart-audiooutputd; fi
+         $SH ./test.sh enable "$@" </dev/null) > "$T/result" 2>&1
+    }
+    echo 0 > "$T/state"
+    # Only our staged build artifacts belong in the checksum file.
+    cp "$ROOT/native/trial.sh" "$T/trial.sh"
+    touch "$T/hook.so" "$T/probe"
+    (cd "$T" && sha256sum hook.so probe trial.sh ua.js > artifacts.sha256)
+    check "app build checksums verified without firmware list" _trial artifacts
+    echo changed >> "$T/hook.so"
+    if _trial artifacts; then check "changed staged hook refused" false; fi
+    check "changed artifact explained" grep -Fq 'differ from the reviewed build' "$T/result"
+    if _trial fake_lock; then check "nonexclusive lock refused" false; fi
+    check "lock failure explained" grep -Fq 'does not exclude other callers' "$T/result"
+    check "lock failure left service alone" test ! -e "$T/log"
+    if _trial native; then check "native refused" false; fi
+    check "native reason" grep -Fq 'Playback classification is nativeSupported.' "$T/result"
+    dac_no16
+    if _trial blocked; then check "preflight refused" false; fi
+    if _trial dependent; then check "dependent restart refused" false; fi
+    check "C3 dependent identified" grep -Fq 'RequiredBy=audiod.service' "$T/result"
+    if _trial unknown; then check "unknown restart scope refused" false; fi
+    check "missing property identified" grep -Fq 'BoundBy returned no data' "$T/result"
+    if _trial extra --allow-audiod-restart; then check "additional dependent refused" false; fi
+    check "additional service identified" grep -Fq 'RequiredBy=other.service' "$T/result"
+    check "no early restart" test ! -e "$T/log"
+    check "no early override" test ! -d "$T/drop"
+    if _trial cancelled; then check "activation requires session consent" false; fi
+    check "cancel before service changes" test ! -e "$T/log"
+    if _trial no_watcher; then check "missing watcher rejected" false; fi
+    check "no restart without watcher" test ! -e "$T/log"
+    _sys="$T/sys"
+    _int="$_sys/devices/mock-interface"
+    mkdir -p "$_int" "$_sys/bus/usb" "$_sys/class/sound/card2"
+    ln -s "$_int" "$_sys/class/sound/card2/device"
+    ln -s "$_sys/bus/usb" "$_int/subsystem"
+    echo DEVTYPE=usb_interface > "$_int/uevent"
+    : > "$T/sleeps"
+    check "supervised trial" _trial ok
+    check "quiet wait trace" grep -q 'quiet-window wait=0 begin' "$T/watch/compat-trace"
+    check "rediscovery trace" grep -q 'udev rediscovery sent' "$T/watch/compat-trace"
+    check "stable service only waits for launch" is "$(cat "$T/sleeps")" 1
+    check "one add event to validated interface" is "$(cat "$T/events")" "trigger
+--action=add
+$_int"
+    check "session active after controller exit" is "$(cat "$T/state")" 1
+    check "watcher owns removal after handoff" test -f "$T/request/live"
+    check "separate compatibility Off" _trial retry
+    check "stock restored" is "$(cat "$T/state")" 0
+    check "removed override" test ! -d "$T/drop"
+    if _trial failed; then check "failed activation reported" false; fi
+    check "no request left" test ! -d "$T/request"
+    check "one restoration per activation" is "$(wc -l < "$T/log" | tr -d ' ')" 4
+    : > "$T/events"
+    for _case in recent unknown changed; do
+        : > "$T/sleeps"
+        if [ "$_case" = changed ]; then
+            if _trial paired_changed --allow-audiod-restart; then check "changed paired invocation refused" false; fi
+            check "paired change explained" grep -Fq 'service changed during activation' "$T/result"
+        else
+            check "paired quiet window $_case" _trial "paired_$_case" --allow-audiod-restart
+            case "$_case" in recent) _wait=8 ;; unknown) _wait=11 ;; esac
+            check "waits for newest service or full fallback" is "$(sed -n '1p' "$T/sleeps")" "$_wait"
+            check "replaced ALSA endpoint skipped" test ! -s "$T/events"
+            check "paired cleanup" _trial restore_paired
+        fi
+    done
+    check "udev failure leaves activation successful" _trial udev_failed
+    check "failed rediscovery attempted once" is "$(cat "$T/events")" "trigger
+--action=add
+$_int"
+    check "failed rediscovery suggests reconnect" grep -Fq 'reconnect the headset once' "$T/result"
+    check "watcher retains live session" test -f "$T/request/live"
+    check "restore after failed rediscovery" _trial retry
+    : > "$T/events"
+    echo DEVTYPE=usb_device > "$_int/uevent"
+    check "parent USB device ignored" _trial ok
+    check "no event to USB device" test ! -s "$T/events"
+    check "stock cleanup" _trial retry
+    check "explicit paired trial" _trial paired --allow-audiod-restart
+    check "initial reconnect guidance" grep -Fq 'reconnect the headset once' "$T/result"
+    check "separate paired Off" _trial restore_paired
+    check "paired restoration" is "$(cat "$T/state")" 0
+    check "activation before changed scope" _trial ok
+    if _trial restore_changed; then check "changed restart scope refused" false; fi
+    check "restoration revoked selection" test ! -e "$T/selection"
+    check "blocked before restoration restart" test ! -d "$T/request/restoring"
+    check "restore after dependency removed" _trial retry
+    check "activation before failed restore" _trial ok
+    if _trial restore_broken; then check "failed restoration reported" false; fi
+    _before_retry=$(wc -l < "$T/log")
+    if _trial retry; then check "second attempt blocked" false; fi
+    check "no retry" is "$(wc -l < "$T/log")" "$_before_retry"
+}
 test_on_picks_copy_without_16bit() {
     feeds_c2
     dac_no16 S24_3LE
@@ -1033,7 +1485,8 @@ test_on_picks_copy_without_16bit() {
 test_formats_su1_dsd() {
     feeds_c2
     usb_dac
-    awk '/^Playback:/ { print; print "  Status: Stop"; print "  Interface 1"; print "    Altset 1"; print "    Format: S32_LE"; print "    Channels: 2"; print "    Rates: 44100, 48000, 96000"; print "  Interface 1"; print "    Altset 3"; print "    Format: SPECIAL DSD_U32_BE"; print "    Channels: 2"; print "    Rates: 44100, 48000"; skip = 1; next } /^Capture:/ { skip = 0 } !skip' "$UA_ROOT/proc/asound/card2/stream0" > "$T/s0" && cp "$T/s0" "$UA_ROOT/proc/asound/card2/stream0"
+    cp "$FIX/compat/dac-dsd" "$UA_ROOT/proc/asound/card2/stream0"
+    check "32-bit PCM with DSD" is "$(playback_status)" conversionCandidate
     json
     check "formats without SPECIAL" is "$(field device.formats)" '"S32_LE DSD_U32_BE"'
     check "not 16-bit" is "$(field device.sixteenBit)" false
@@ -1604,14 +2057,14 @@ test_copy_never_killall() {
 
 for c in fresh check_audiod check_output check_kernel check_configd check_node check_stock \
     on on_twice on_keeps_other_entries flex adopt other_override module module_fails set_fails \
-    off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro owner_bad \
+    off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro compat_package compat_cleanup owner_bad \
     restart_apply restart_without_hook apply_no_settings apply_configd_late apply_firmware_changed \
     uninstall uninstall_no_storage uninstall_during_update uninstall_ssh_never uninstall_tivibro_stays app_update_refreshes_copy copy_from_tivibro copy_needs_helper \
     use use_off never_switches_by_itself device_status tone backups_kept only_own_files report helper \
     update_newer update_same update_lang update_bad_signature update_wrong_url update_install update_install_fails update_check_edited changes \
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
-    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
+    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv playback_formats native_output_check probe_path manual_trial on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_curve copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_headphone_on_webos26 usbonly_headphone_reverted usbonly_headphone_user_picks_output usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done

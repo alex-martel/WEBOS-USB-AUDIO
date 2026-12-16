@@ -10,6 +10,16 @@ permissions:
   contents: read
 
 jobs:
+  native:
+    name: ARM32 build and ALSA preload tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: shellcheck -s sh native/*.sh native/tests/*.sh
+      - run: sh native/run.sh
+
   shellcheck:
     name: ShellCheck
     runs-on: ubuntu-latest

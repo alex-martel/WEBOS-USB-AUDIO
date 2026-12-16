@@ -2,6 +2,14 @@
 
 Every change that matters to someone using USB Audio, newest first.  The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).  The same changes in other languages: [Русский](docs/changelog.ru.md), [Español](docs/changelog.es.md).
 
+## [Unreleased]
+
+### Added
+
+- **Experimental native USB compatibility.**  The Sound tab can check a connected device and enable format conversion on LG’s USB output after each TV restart.  It asks before interrupting audio.  After activation it requests rediscovery of the verified USB interface once.  The Sound tab shows the last activation result.  Compatibility remembers the selected output separately from the unplug fallback.
+
+- **Check the output mode.**  The read-only `native-output-check` command reports whether LG's USB output is enabled.  Speakers + USB and its USB only option both use the audio copier.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added

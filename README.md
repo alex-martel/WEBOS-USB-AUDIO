@@ -304,6 +304,17 @@ The full survey, and how it was done, is in [docs/firmware-audit.md](docs/firmwa
 
 If you turned it on over SSH without the app, run `sh usb-audio.sh off` before deleting the script.
 
+### Experimental native USB compatibility
+
+For a headset or DAC that cannot play 16-bit audio, choose **LG's USB output** under **Output** and turn USB sound on.  With the device connected, choose **Experimental native USB compatibility** in the Sound tab.  The app checks the device and runtime, then shows which audio services may restart.  Pause playback and lower the volume before confirming.  After activation the app asks LG to rediscover the same USB interface once if it can still verify its identity.  If LG does not show the USB output, reconnect the device once.  “Library loaded” confirms loading only.  Listen at low volume to check playback.
+
+**Turn off native USB compatibility** restores stock audio and leaves USB Audio enabled.  Main Off, switching to Speakers + USB, app updates and confirmed uninstall also request restoration.  LG starts normally at boot.  If compatibility is still enabled, the startup hook checks the connected device and tries activation once within the restart scope you approved.
+
+If you plug the dongle in after the startup check, open the Sound tab and enable compatibility manually.  Once the library is loaded, unplugging leaves it loaded.  On the next USB playback open it checks the connected device again.  Ordinary unplug and reconnect still need hardware validation.
+
+Compatibility remembers the selected Sound Out separately from the non-USB output used for unplug and Off.  The Sound tab shows the last activation result when you reopen the app.  For timing and route transitions from the latest activation, read `/tmp/usb-audio/compat-trace` before rebooting.  Boot routing and launcher flicker still need hardware validation.  Hardware playback was demonstrated with the earlier supervised build on an OLED65C3PUA.
+
+
 ## Over SSH
 
 `usb-audio.sh` works on its own too.  It's inside the app at `/media/developer/apps/usr/palm/applications/org.ohmybahgosh.usbaudio/assets/usb-audio.sh`, and while USB sound is on, a copy lives in `/var/lib/webosbrew/usb-audio/`, so it keeps working even if the app is removed:
@@ -318,6 +329,7 @@ sh usb-audio.sh test           # a 3 second tone (test left, test right)
 sh usb-audio.sh report         # a short report for asking for help
 sh usb-audio.sh update-check   # a newer release?  update-install gets it
 sh usb-audio.sh changes        # what changed in this version
+sh usb-audio.sh native-output-check  # check whether LG's native output is enabled and the audio copier is off
 sh usb-audio.sh output copy    # speakers + USB (output lg: LG's USB output); switches now when it's on
 sh usb-audio.sh find-feed      # with something playing: which of the TV's sound feeds to copy
 sh usb-audio.sh volume 40      # speakers + USB: the USB device's volume, kept for that device

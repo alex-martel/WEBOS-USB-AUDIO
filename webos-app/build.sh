@@ -24,6 +24,18 @@ cp "$ROOT/copier/bin/uacopy-armv7" "$DIST/assets/uacopy"
 chmod 755 "$DIST/assets/uacopy"
 cp "$ROOT/copier/tinyalsa/NOTICE" "$DIST/LICENSE-tinyalsa"
 
+# Only the tested ARM hook and its preflight helper ship with the controller.
+NATIVE="$ROOT/.cache/native"
+if ! (cd "$ROOT" && sha256sum -c .cache/native/build.sha256 >/dev/null 2>&1); then
+    sh "$ROOT/native/run.sh"
+fi
+mkdir "$DIST/assets/compat"
+cp "$NATIVE/hook.so" "$NATIVE/probe" "$ROOT/native/trial.sh" "$DIST/assets/compat/"
+(
+    cd "$DIST/assets/compat"
+    sha256sum hook.so probe trial.sh > artifacts.sha256
+    (cd .. && sha256sum ua.js) >> artifacts.sha256
+)
 # fetch NAME VERSION FILE-IN-PACKAGE SHA256 CACHE-NAME: one file from npm,
 # kept only if its checksum matches
 fetch() {

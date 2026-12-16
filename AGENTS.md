@@ -16,3 +16,10 @@ Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot and other
 - Before you finish: `sh tests/run.sh busybox` (and `dash`, `bash`), `shellcheck -s sh` and `node tests/check-signing.js` pass, a test covers the change, and `CHANGELOG.md` and `README.md` cover anything a user would notice.
 - Don't bump `VERSION`, tag, or publish releases.  The maintainer does that.
 - Say in the pull request that AI was used, and test on a real TV (model and webOS version).
+
+## Fork safeguards
+
+- Get explicit approval before TV access, including read-only SSH.  Deployment and service restarts each need separate approval.
+- Keep `research/` private.  Never stage, package, upload or publish its contents or proprietary LG binaries.
+- Read [native/README.md](native/README.md) before compatibility work.  Keep changes small and reuse upstream code and tests.
+- Get approval before committing or pushing.
