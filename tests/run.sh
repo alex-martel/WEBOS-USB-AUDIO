@@ -1194,6 +1194,33 @@ test_native_output_check() {
     check "native switch on" is "$RC" 0
     check "native switch readback" has "LG's USB output is enabled."
 }
+test_probe_path() {
+    sed '/^# Manual entry point/,$d' "$ROOT/native/trial.sh" > "$T/check.sh"
+    cat >> "$T/check.sh" <<'TEST'
+base=$PWD
+systemctl() { [ "$1" = show-environment ] && cat manager; }
+export LD_LIBRARY_PATH=/caller
+probe_runtime service hook alsa loader libc
+TEST
+    cat > "$T/probe" <<'PROBE'
+#!/bin/sh
+printf '%s\n' "${LD_LIBRARY_PATH-unset}" "$*" > result
+PROBE
+    chmod +x "$T/probe"
+    (cd "$T" || exit 1
+     printf 'OTHER=value\nLD_LIBRARY_PATH=/fake\000LD_LIBRARY_PATH=/vendor/lib:/board/lib\000' > service
+     echo LD_LIBRARY_PATH=/vendor/lib:/board/lib > manager
+     $SH check.sh && [ "$(cat result)" = "/vendor/lib:/board/lib
+hook alsa loader libc" ] || exit 1
+     rm result
+     echo LD_LIBRARY_PATH=/different > manager
+     if $SH check.sh || [ -e result ]; then exit 1; fi
+     : > service
+     : > manager
+     $SH check.sh && [ "$(cat result)" = "unset
+hook alsa loader libc" ])
+    check "probe uses verified service path and preserves identity arguments" is "$?" 0
+}
 test_manual_trial() {
     # Exercise the standalone functions with fake paths and no service manager.
     usb_dac
@@ -1933,7 +1960,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     update_newer update_same update_lang update_bad_signature update_wrong_url update_install update_install_fails update_check_edited changes \
     unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
-    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv playback_formats native_output_check manual_trial on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
+    copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv playback_formats native_output_check probe_path manual_trial on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_curve copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_headphone_on_webos26 usbonly_headphone_reverted usbonly_headphone_user_picks_output usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done

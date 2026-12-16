@@ -93,6 +93,31 @@ mapped_file() {
     printf '%s\n' "$entry"
 }
 
+# Compare the service's NUL-delimited environment with the manager's next
+# launch.  Keep the caller's library path out of the probe in either case.
+library_path() {
+    awk '/^LD_LIBRARY_PATH=/ {
+        if (++n > 1 || $0 !~ /^LD_LIBRARY_PATH=\/[A-Za-z0-9_.\/+-]*(:\/[A-Za-z0-9_.\/+-]*)*$/) invalid=1
+        print
+    } END { exit invalid+0 }'
+}
+
+probe_runtime() (
+    # Escape embedded newlines before splitting records so another value
+    # cannot masquerade as a loader variable.
+    entries=$(tr '\n\000' '\001\n' < "$1") || return 1
+    service_path=$(printf '%s\n' "$entries" | library_path) || return 1
+    manager=$(systemctl show-environment) || return 1
+    manager_path=$(printf '%s\n' "$manager" | library_path) || return 1
+    [ "$manager_path" = "$service_path" ] || return 1
+    unset LD_LIBRARY_PATH
+    if [ -n "$service_path" ]; then
+        export LD_LIBRARY_PATH="${service_path#LD_LIBRARY_PATH=}"
+    fi
+    shift
+    exec "$base/probe" "$@"
+)
+
 # Read-only loader check.  Use the ALSA object backing the running service,
 # including when its filename differs from the build image.
 runtime_check() {
@@ -103,7 +128,7 @@ runtime_check() {
     alsa=$(mapped_file '/libasound\.so\.2(\.[0-9]+)*$') || blocked 'Cannot verify the mapped ALSA library.'
     loader=$(mapped_file '/(ld-linux\.so\.3|ld-[0-9.]+\.so)$') || blocked 'Cannot verify the mapped ARM loader.'
     libc=$(mapped_file '/(libc\.so\.6|libc-[0-9.]+\.so)$') || blocked 'Cannot verify the mapped C library.'
-    "$base/probe" "$hook" "$alsa" "$loader" "$libc" || blocked 'The loader or ALSA runtime check failed.'
+    probe_runtime "/proc/$pid/environ" "$hook" "$alsa" "$loader" "$libc" || blocked 'The loader or ALSA runtime check failed.'
     [ "$pid" = "$(prop MainPID)" ] || blocked 'audiooutputd changed during the check.'
 }
 
@@ -132,7 +157,7 @@ preflight() {
     running "$stock" 0 || blocked 'Cannot confirm the stock audiooutputd process and preload.'
     # BusyBox adds these when entering sh. Only unset them for a matching baseline.
     env_lines=$(tr '\000' '\n' < "/proc/$pid/environ") || blocked 'Cannot read stock environment.'
-    if printf '%s\n' "$env_lines" | grep -E '^(PWD|SHLVL|LD_LIBRARY_PATH|LD_AUDIT|ALSA_CONFIG_PATH|ALSA_PLUGIN_DIR)=' >/dev/null; then
+    if printf '%s\n' "$env_lines" | grep -E '^(PWD|SHLVL|LD_AUDIT|ALSA_CONFIG_PATH|ALSA_PLUGIN_DIR)=' >/dev/null; then
         blocked 'Cannot reproduce the service loader, ALSA or shell environment.'
     fi
     unset env_lines
