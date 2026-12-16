@@ -109,6 +109,7 @@ done
 cmp first/check-conversion second/check-conversion
 cmp first/disabled.so second/disabled.so
 cmp first/hook.so second/hook.so
+cmp first/probe second/probe
 cmp first/check-endpoint second/check-endpoint
 if sh check-elf.sh first/loader hook "$libc" "$loader" "$alsa" 2>/dev/null; then
     echo 'ELF checker accepted an executable as a library' >&2

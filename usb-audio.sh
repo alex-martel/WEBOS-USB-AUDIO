@@ -1448,7 +1448,44 @@ copy_why() {
     esac
 }
 
-# A supervised session keeps its controller in a private RAM directory.
+# Only the installed app supplies new code.  The per-boot copy remains
+# available to the watcher if the installation disappears during playback.
+compat_stage() (
+    umask 077
+    _assets="$APP_DIR/assets"
+    if mkdir -m 700 "$COMPAT_DIR" 2>/dev/null; then
+        : > "$COMPAT_DIR/app-staged" || return 1
+    elif [ -L "$COMPAT_DIR" ] || [ "$(stat -c '%u:%a' "$COMPAT_DIR" 2>/dev/null)" != 0:700 ] ||
+         [ ! -f "$COMPAT_DIR/app-staged" ]; then
+        return 1
+    fi
+    cd "$COMPAT_DIR" || return 1
+    exec 9<.
+    flock -n -x 9 || return 1
+    [ ! -e request ] || return 1
+    for _file in hook.so probe trial.sh artifacts.sha256; do
+        cp "$_assets/compat/$_file" "$_file.new" || return 1
+        mv -f "$_file.new" "$_file" || return 1
+    done
+    cp "$_assets/ua.js" ua.js.new && mv -f ua.js.new ua.js && chmod 700 hook.so probe && sha256sum -c artifacts.sha256 >/dev/null
+)
+
+cmd_compat() {
+    is_root || die "$(why root)"
+    _native=$(native_output_check) || { say "$_native"; return 1; }
+    compat_stage || die "Cannot prepare the compatibility files.  Check the installation and session lock."
+    case "$1" in
+        check) sh "$COMPAT_DIR/trial.sh" check ;;
+        single|paired)
+            _consent=--restart-audiooutputd
+            if [ "$1" = paired ]; then _consent=--allow-audiod-restart; fi
+            _result=$(sh "$COMPAT_DIR/trial.sh" enable "$_consent" 2>&1) || { say "$_result"; return 1; }
+            say "Compatibility enabled.  Reconnect the device once if LG does not show USB output." ;;
+        *) return 1 ;;
+    esac
+}
+
+# The session keeps its controller in a private RAM directory.
 # Reuse that version even after an update replaces the shared app script.
 compat_file() {
     [ ! -L "$COMPAT_DIR" ] && [ "$(stat -c '%u:%a' "$COMPAT_DIR" 2>/dev/null)" = 0:700 ] &&
@@ -2034,7 +2071,10 @@ status_json() {
         "$(js "$VERSION")" "$(js "$STATE")" "$(jb "$LG_OK$COPY_OK")" "$(jl "$FAILS")"
     _session=false
     if [ -f "$COMPAT_DIR/request/app-restore-v1" ]; then _session=true; fi
-    printf '"compatSession":%s,' "$_session"
+    _loaded=false
+    if [ "$_session" = true ] && compat_file trial.sh &&
+       sh "$COMPAT_DIR/trial.sh" loaded </dev/null >/dev/null 2>&1; then _loaded=true; fi
+    printf '"compatSession":%s,"compatLoaded":%s,' "$_session" "$_loaded"
     usb_card
     _cvol='null' _cmix='' _ckind=''
     if [ -n "$UCARD" ]; then
@@ -2153,6 +2193,8 @@ mode
 
 case "${1:-status}" in
     status) if [ "${2:-}" = --json ]; then status_json; else status_text; fi ;;
+    compat-check) cmd_compat check ;;
+    compat-enable) case "${2:-}" in single|paired) cmd_compat "$2" ;; *) exit 2 ;; esac ;;
     native-output-check) native_output_check ;;
     compat-off) is_root || die "$(why root)"; compat_restore ;;
     check) if [ "${2:-}" = --json ]; then status_json; else cmd_check; fi ;;

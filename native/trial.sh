@@ -25,13 +25,13 @@ if [ "${1:-}" = claim ]; then
 fi
 
 blocked() {
-    printf 'Trial blocked.  %s\n' "$*" >&2
+    printf 'Compatibility unavailable.  %s\n' "$*" >&2
     exit 1
 }
 
 prop() { systemctl show "$unit" -p "$1" --value; }
 
-# Only the supervised trial may acknowledge the observed audiod dependency.
+# A paired restart requires consent for the observed audiod dependency.
 # Require named properties because --value hides missing data.
 check_restart_scope() {
     scope=$unit
@@ -107,7 +107,7 @@ runtime_check() {
     [ "$pid" = "$(prop MainPID)" ] || blocked 'audiooutputd changed during the check.'
 }
 
-# The supervised operator still verifies the files staged from this build.
+# Verify the fixed set of files staged from the app build.
 # Firmware and LG libraries are checked against the running process instead.
 verify_artifacts() {
     sums=$(sha256sum hook.so probe trial.sh ua.js) || blocked 'Cannot hash the staged application files.'
@@ -118,8 +118,8 @@ verify_artifacts() {
 # Verify the running service and packaged library before arming a launch.
 check_owner() {
     [ ! -e "$shared/copying" ] || blocked 'Copier active.'
-    [ "$(cat "$shared/owners")" = org.ohmybahgosh.usbaudio ] ||
-        blocked 'USB Audio must be enabled and the sole owner.'
+    grep -Fxq org.ohmybahgosh.usbaudio "$shared/owners" ||
+        blocked 'USB Audio must own the native switch.'
 }
 
 preflight() {
@@ -150,9 +150,6 @@ preflight() {
     onfailure=$(prop OnFailure) || blocked 'Cannot read OnFailure.'
     [ -z "$onfailure" ] || blocked 'Unexpected OnFailure handler.'
     [ "$(prop StartLimitIntervalUSec)" = 10s ] || blocked 'Unexpected start-limit interval.'
-    # Leave a full quiet start-limit window before arming.
-    sleep 11
-    [ "$pid" = "$(prop MainPID)" ] || blocked 'Service PID changed.'
     [ ! -e selection ] && [ ! -L selection ] || blocked 'Existing endpoint selection.'
     [ ! -L "$drop" ] && [ ! -e "$conf" ] && [ ! -L "$conf" ] ||
         blocked 'Conflicting service override or linked directory.'
@@ -178,11 +175,6 @@ select_endpoint() {
     [ "${#id}" -le 15 ] || blocked "Invalid card ID length."
     case $id in *[!0-9]*) ;; *) blocked "Invalid ALSA card identity." ;; esac
     case $card in ''|*[!0-9]*|????*) blocked "Invalid ALSA card identity." ;; esac
-    status=$dir/pcm0p/sub0
-    awk -v p="$pid" '$1=="state:" && $2=="OPEN" {open=1}
-        $1=="owner_pid" && $3==p {owner=1}
-        END {exit !(open && owner)}' "$status/status" || blocked "Expected an OPEN endpoint owned by audiooutputd."
-    [ "$(cat "$status/hw_params")" = 'no setup' ] || blocked "Expected an unconfigured USB endpoint."
     awk -v c="$card" '/\]: USB-Audio - / {n++; card=$1} END {exit !(n==1 && c==card)}' "$asound/cards" || blocked "USB card identity is ambiguous."
     classification=$(node "$base/ua.js" playback < "$dir/stream0") || blocked "Playback parser failed."
     [ "$classification" = conversionCandidate ] || blocked "Playback classification is $classification."
@@ -226,7 +218,9 @@ restore() {
     fi
     rm -f attempted override paired app-restore-v1 watch-ready watch-failed live || return 1
     if [ -d restoring ]; then rmdir restoring || return 1; fi
-    cd "$base" && rmdir request
+    cd "$base" || return 1
+    rmdir request || return 1
+    if [ -f app-staged ]; then rm -f hook.so probe trial.sh ua.js artifacts.sha256; fi
 }
 
 finish() {
@@ -267,9 +261,9 @@ start() {
     preflight
     echo 'Checking the USB playback endpoint.'
     decision=$(select_endpoint)
-    echo 'Allow conversion for eligible USB devices connected during this session?  Type allow to continue.'
-    read -r answer
-    [ "$answer" = allow ] || blocked 'Session cancelled before activation.'
+    # Leave a full quiet start-limit window before arming.
+    sleep 11
+    [ "$pid" = "$(prop MainPID)" ] || blocked 'Service PID changed.'
     mkdir request
     cd request
     trap finish EXIT
@@ -340,23 +334,29 @@ lock_session() {
 
 allow_audiod=no
 case "${1:-}:${2:-}" in
-    check:--allow-audiod-restart|start:--allow-audiod-restart)
+    check:--allow-audiod-restart|enable:--allow-audiod-restart)
         allow_audiod=yes
         echo 'Both audio services may restart twice.  Pause playback and expect Sound Out to change.' >&2 ;;
+    enable:--restart-audiooutputd) ;;
+    enable:) blocked 'Confirm the audio interruption before activation.' ;;
     *:) ;;
-    *) blocked 'Unknown trial option.' ;;
+    *) blocked 'Unknown compatibility option.' ;;
 esac
 [ "$#" -le 2 ] || blocked 'Too many arguments.'
 
 # Manual entry point
 case ${1:-} in
-    runtime-check|check|start|restore) ;;
-    *) echo 'Usage: trial.sh runtime-check|check|start|restore' >&2; exit 2 ;;
+    runtime-check|check|enable|loaded|restore) ;;
+    *) echo 'Usage: trial.sh runtime-check|check|enable|loaded|restore' >&2; exit 2 ;;
 esac
 [ "$(id -u)" = 0 ] || blocked 'Root required.'
 [ ! -L "$base" ] && [ "$(stat -c '%u:%a' "$base")" = 0:700 ] ||
     blocked 'Expected a private root-owned mode 0700 trial directory.'
 cd "$base"
+if [ "$1" = loaded ]; then
+    running "$stock:$hook" 1
+    exit
+fi
 if [ "$1" = runtime-check ]; then
     verify_artifacts
     runtime_check
@@ -367,8 +367,12 @@ fi
 # lock if the controller exits unexpectedly.
 lock_session "$1"
 if [ "$1" = check ]; then
+    case $(prop RequiredBy) in
+        audiod.service) allow_audiod=yes ;;
+    esac
     preflight
-    select_endpoint
+    select_endpoint >/dev/null
+    if [ "$allow_audiod" = yes ]; then echo paired; else echo single; fi
     exit
 fi
 if [ "$1" = restore ]; then
@@ -378,5 +382,4 @@ if [ "$1" = restore ]; then
     exit
 fi
 
-[ -t 0 ]
 start

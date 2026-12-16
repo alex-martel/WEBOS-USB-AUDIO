@@ -21,6 +21,15 @@
     var NAMES = { en: 'English', ru: 'Русский', es: 'Español' };
 
     var es = {
+        'To try native USB compatibility, choose LG’s USB output under Output.': 'Para probar la compatibilidad nativa, elige la salida USB de LG en Salida.',
+        'Experimental native USB compatibility': 'Compatibilidad experimental con la salida USB de LG',
+        'Checking compatibility': 'Comprobando la compatibilidad',
+        'Compatibility unavailable': 'Compatibilidad no disponible',
+        'Enabling and turning this off briefly restart both TV audio services.': 'Tanto al activar como al desactivar este modo se reinician brevemente los dos servicios de audio del televisor.',
+        'Enabling and turning this off briefly restart the USB audio service.': 'Tanto al activar como al desactivar este modo se reinicia brevemente el servicio de audio USB.',
+        'Pause playback and lower the volume.  If the TV loses the USB output, reconnect the device once.': 'Pon la reproducción en pausa y baja el volumen.  Si desaparece la salida USB, desconecta el dispositivo y vuelve a conectarlo una vez.',
+        'Library loaded': 'Biblioteca cargada',
+        'Session requested': 'Sesión solicitada',
         'Turn off native USB compatibility': 'Desactivar la compatibilidad USB nativa',
         'Restoring normal audio briefly interrupts sound.  The TV may also restart its main audio service.': 'Al restaurar el sonido normal, el audio se interrumpe brevemente.  El televisor también puede reiniciar su servicio de audio principal.',
         'just now': 'ahora mismo',
@@ -336,6 +345,15 @@
     };
 
     var ru = {
+        'To try native USB compatibility, choose LG’s USB output under Output.': 'Чтобы попробовать режим совместимости, выберите USB-выход LG в настройке выхода.',
+        'Experimental native USB compatibility': 'Экспериментальная совместимость USB-выхода LG',
+        'Checking compatibility': 'Проверка совместимости',
+        'Compatibility unavailable': 'Режим совместимости недоступен',
+        'Enabling and turning this off briefly restart both TV audio services.': 'При включении и выключении этого режима обе службы звука телевизора ненадолго перезапускаются.',
+        'Enabling and turning this off briefly restart the USB audio service.': 'При включении и выключении этого режима служба USB-аудио ненадолго перезапускается.',
+        'Pause playback and lower the volume.  If the TV loses the USB output, reconnect the device once.': 'Приостановите воспроизведение и убавьте громкость.  Если USB-выход пропадёт, один раз отсоедините и снова подключите устройство.',
+        'Library loaded': 'Библиотека загружена',
+        'Session requested': 'Запрошен сеанс',
         'Turn off native USB compatibility': 'Выключить совместимость USB-выхода LG',
         'Restoring normal audio briefly interrupts sound.  The TV may also restart its main audio service.': 'При восстановлении обычного режима звук ненадолго прервётся.  Телевизор также может перезапустить основную службу звука.',
         'just now': 'только что',
@@ -653,6 +671,9 @@
     // The script's messages after an action (and a start's result, in Last
     // start), line by line.  "  - " starts a reason in a list.
     var esScript = [
+        [/^Compatibility unavailable\.  (.+)$/, 'Compatibilidad no disponible.  $1'],
+        [/^Cannot prepare the compatibility files\.  Check the installation and session lock\.$/, 'No se pudieron preparar los archivos de compatibilidad.  Comprueba la instalación y el bloqueo de sesión.'],
+        [/^Compatibility enabled\.  Reconnect the device once if LG does not show USB output\.$/, 'Compatibilidad activada.  Si no aparece la salida USB, vuelve a conectar el dispositivo una vez.'],
         [/^Stock audio service restoration is incomplete\.$/, 'No se ha completado la restauración del servicio de audio original.'],
         [/^Speakers \+ USB is selected or running\.  USB only also uses Speakers \+ USB\.$/, 'Altavoces + USB está seleccionado o en uso.  Solo USB también usa Altavoces + USB.'],
         [/^Turn on LG's USB output first\.$/, 'Activa primero la salida USB de LG.'],
@@ -732,6 +753,9 @@
     ];
 
     var ruScript = [
+        [/^Compatibility unavailable\.  (.+)$/, 'Режим совместимости недоступен.  $1'],
+        [/^Cannot prepare the compatibility files\.  Check the installation and session lock\.$/, 'Не удалось подготовить файлы совместимости.  Проверьте установку и блокировку сеанса.'],
+        [/^Compatibility enabled\.  Reconnect the device once if LG does not show USB output\.$/, 'Совместимость включена.  Если USB-выход не появился, переподключите устройство один раз.'],
         [/^Stock audio service restoration is incomplete\.$/, 'Не удалось подтвердить восстановление штатной службы звука.'],
         [/^Speakers \+ USB is selected or running\.  USB only also uses Speakers \+ USB\.$/, 'Режим «Динамики + USB» выбран или уже работает.  «Только USB» также использует этот режим.'],
         [/^Turn on LG's USB output first\.$/, 'Сначала включите USB-выход LG.'],

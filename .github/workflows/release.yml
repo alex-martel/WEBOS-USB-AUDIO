@@ -34,6 +34,8 @@ jobs:
           sh copier/build.sh native
           python3 copier/measure.py copier/bin/uacopy
           python3 copier/measure.py copier/bin/uacopy-armv7 --qemu
+      - name: Build and test the native compatibility library
+        run: sh native/run.sh
       - name: Test before releasing
         run: |
           shellcheck -s sh usb-audio.sh

@@ -304,7 +304,12 @@ The full survey, and how it was done, is in [docs/firmware-audit.md](docs/firmwa
 
 If you turned it on over SSH without the app, run `sh usb-audio.sh off` before deleting the script.
 
-During a supervised native compatibility trial, **Turn off native USB compatibility** in the Sound tab restores the stock audio service and leaves USB Audio enabled.  Turning USB Audio itself off restores the stock audio service before releasing USB Audio's claim.  Speakers + USB starts only after restoration succeeds.  USB Audio also requests restoration before its own update or replacement of the shared startup script.  The existing Sound Out watcher also restores stock audio if it confirms the app was uninstalled, even when Sound Out stays unchanged.
+### Experimental native USB compatibility
+
+For a headset or DAC that cannot play 16-bit audio, choose **LG's USB output** under **Output** and turn USB sound on.  With the device connected, choose **Experimental native USB compatibility** in the Sound tab.  The app checks the device and runtime, then shows which audio services may restart.  Pause playback and lower the volume before confirming.  If LG loses the USB output, reconnect the device once.  “Library loaded” confirms loading only.  Listen at low volume to check playback.
+
+**Turn off native USB compatibility** restores stock audio and leaves USB Audio enabled.  Main Off, switching to Speakers + USB, app updates and confirmed uninstall also request restoration.  Reboot starts with stock service loading.  The integrated controls have been tested offline.  Hardware playback was demonstrated with the earlier supervised build on an OLED65C3PUA.
+
 
 ## Over SSH
 

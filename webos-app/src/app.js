@@ -219,7 +219,9 @@
         } else if (d.present) {
             f += row(T('USB device'), '<span class="dev">' + esc(d.name) + '<small>' + esc(fmt(d)) + (d.card ? '  ·  ' + esc(T('card {n}', { n: d.card })) : '') + '</small></span>');
             // The TV keeps the stream open while it's the Sound Out, even with nothing playing
-            if (!copy && d.sixteenBit === false) {
+            if (s.compatSession) {
+                f += row(T('Experimental native USB compatibility'), esc(s.compatLoaded ? T('Library loaded') : T('Session requested')));
+            } else if (!copy && d.sixteenBit === false) {
                 f += row(T('Sound to it'), esc(T('No: it doesn\'t take 16-bit sound')), 'warn');
             } else {
                 f += row(T('Sound to it'), d.playing ? esc(T('Yes')) : esc(T('No, not the Sound Out')), d.playing ? 'ok' : 'dim');
@@ -250,7 +252,10 @@
             else { tips.push(['tip', T('The USB volume is separate from the TV\'s: set it here with ◀ ▶, or let it follow the TV volume.')]); }
             if (!cp.feedFound) { tips.push(['tip', T('Silence?  Play something, then use Find the TV\'s sound.')]); }
         }
-        if (!copy && d.present && d.sixteenBit === false) {
+        if (copy && s.lgSupported && d.present && d.sixteenBit === false) {
+            tips.push(['', T('To try native USB compatibility, choose LG’s USB output under Output.')]);
+        }
+        if (!s.compatSession && !copy && d.present && d.sixteenBit === false) {
             tips.push(['', T('{name} only takes {f}, and LG\'s USB output only sends 16-bit sound, so it stays silent there.  Speakers + USB plays to it: Output, below.', { name: d.name, f: d.formats })]);
         }
         if (on && !copy && s.usbOutput) { tips.push(['tip', T('Sound Mode and the equalizer show "Not Supported" on this output.  That\'s LG\'s, the same as on the OLED Flex.')]); }
@@ -290,6 +295,7 @@
             (both ? T('LG\'s USB output.  OK switches to speakers + USB') : T('LG\'s USB output'));
         $('use-row').style.display = copy ? 'none' : '';
         document.querySelector('[data-action="where"]').style.display = copy ? 'none' : '';
+        $('compat-row').style.display = on && !copy && d.present && d.sixteenBit === false && !s.compatSession ? '' : 'none';
         $('compat-off-row').style.display = s.compatSession ? '' : 'none';
         var showCopy = copy && on;
         $('vol-row').style.display = showCopy ? '' : 'none';
@@ -586,6 +592,27 @@
         return s && s.compatSession ? p(esc(T('Restoring normal audio briefly interrupts sound.  The TV may also restart its main audio service.'))) : '';
     }
     var actions = {
+        compat: function () {
+            busy = true;
+            working(T('Checking compatibility'));
+            runScript('compat-check', function (ok, out, err) {
+                busy = false;
+                var scope = (out || '').replace(/^\s+|\s+$/g, '');
+                if (!ok || (scope !== 'single' && scope !== 'paired')) {
+                    message(T('Compatibility unavailable'), pre(TS(out || err || '')));
+                    return;
+                }
+                confirm(T('Experimental native USB compatibility'),
+                    p(esc(scope === 'paired' ? T('Enabling and turning this off briefly restart both TV audio services.') :
+                        T('Enabling and turning this off briefly restart the USB audio service.'))) +
+                    p(esc(T('Pause playback and lower the volume.  If the TV loses the USB output, reconnect the device once.'))),
+                    function () {
+                        act(T('Experimental native USB compatibility'), 'compat-enable ' + scope, function (done, text) {
+                            message(done && state && state.compatLoaded ? T('Library loaded') : T('Compatibility unavailable'), pre(text));
+                        });
+                    });
+            });
+        },
         compatoff: function () {
             confirm(T('Turn off native USB compatibility'), restoreNotice(state),
                 function () { act(T('Turn off native USB compatibility'), 'compat-off'); });

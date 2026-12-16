@@ -1,6 +1,6 @@
-# Native USB compatibility experiments
+# Native USB compatibility
 
-The [supervised trial](trial.sh) is a standalone development script under review.  Activation still requires separate staging and consent.  The app can request restoration of a supervised session before Off, copier use, update or confirmed removal during apply.  The [security policy](../SECURITY.md) documents the proposed exception.  No live trial is authorized.
+The optional Sound-tab control runs the packaged controller.  Activation is disabled by default.  See the [proposed root permissions](../SECURITY.md) and [user instructions](../README.md#experimental-native-usb-compatibility).
 
 ## Run the checks
 
@@ -11,7 +11,7 @@ node tests/check-compat.js
 sh native/run.sh
 ```
 
-For Podman use `CONTAINER_ENGINE=podman sh native/run.sh` instead of the last command.  The first run downloads the [pinned Bookworm toolchain](Containerfile).  [The runner](run.sh) uses an empty build context, copies only listed sources and runs without network access, host mounts or elevated privileges.  A temporary filesystem avoids host directory offsets and inode numbers that ARM32 may not represent.  Test binaries disappear with the container.
+For Podman use `CONTAINER_ENGINE=podman sh native/run.sh` instead of the last command.  The first run downloads the [pinned Bookworm toolchain](Containerfile).  [The runner](run.sh) uses an empty build context, copies only listed sources and runs without network access, host mounts or elevated privileges.  A temporary filesystem avoids host directory offsets and inode numbers that ARM32 may not represent.  Only the tested hook and probe are exported to `.cache/native` for packaging.  Test binaries stay in the container.
 
 ## Choose the output
 
@@ -44,66 +44,21 @@ At `948a4b4`, an OLED65C3PUA (firmware 43.21.96, webOS 26 / 11.2.0-3711) played 
 
 On this TV, restarting audiooutputd also restarted audiod.  LG lost USB recognition after the restart.  Reconnecting the dongle restored recognition, and a manual eARC/USB switch prompted the next open after endpoint approval.  One restoration returned normal SC9S eARC playback at its previous volume of 7.  The stock command and preload were verified, both services were active, and the temporary override, mapping and files were gone.
 
-For this paired configuration, `check` and `start` take `--allow-audiod-restart` and verify the dependency on both services.  Pause playback and check low gain on each possible output before activation and restoration.  Everyday reconnect, speaker fallback volume and the current locking implementation still need hardware validation.
+For this paired configuration, preflight reports both services to the app.  Activation requires paired restart consent and checks the dependency again.  Pause playback and check low gain on each possible output before activation and restoration.  Everyday reconnect, speaker fallback volume and the current locking implementation still need hardware validation.
 
 ## Runtime loader check
 
 The ARM build produces a small `probe` executable alongside `hook.so`.  The controller's read-only `runtime-check` command opens the running audio service's mapped ALSA library through the kernel.  It compares the device and inode of the probe's actual loader and libc mappings with the corresponding service mappings.  The probe resolves the library and hook in a separate process with immediate symbol binding.  It checks the default versioned PCM and built-in plug entry points without opening a sound device.
 
-A successful probe establishes loader compatibility in that process.  Service environment checks, plug configuration, restart scope and restoration are separate prerequisites for activation.  The controller runs this check before activation.  The supervised controller compares the staged app files to the reviewed build.  Firmware hashes are no longer used.
+A successful probe establishes loader compatibility in that process.  Service environment checks, plug configuration, restart scope and restoration are separate prerequisites for activation.  The controller runs this check before activation.  The controller compares the staged app files to the reviewed build.  Firmware hashes are no longer used.
 
-## Supervised trial for review
+## Activation and restoration
 
-**Do not run on a TV without separate deployment and restart approval.**  The scope is one per-boot session with a direct `/usr/sbin/audiooutputd` command, the original `LD_PRELOAD=/usr/lib/libsystrim.so.3`, no other drop-ins, a known restart policy and sole USB Audio ownership.  Only audiooutputd is explicitly restarted.  Account for systemd dependencies on both activation and rollback.
+The app stages its packaged files under `/run/ua-trial`.  This path is part of the tested controller and interposer interface.  The app checks the native output, endpoint, loader, lock semantics and systemd configuration.  It asks for explicit consent to either the single or paired restart and rechecks the authorized scope before activation.  Unknown restart relationships block activation.
 
-1. **Host review.**  After the ARM suite passes, put `hook.so`, `probe`, `trial.sh` and `ua.js` from that build together.  From this trusted directory run `sha256sum hook.so probe trial.sh ua.js > artifacts.sha256`.  Stage that file alongside the artifacts.  The running TV supplies the loader and library evidence.
-2. **Staging after approval.**  Require a fresh root-owned mode 0700 directory `/run/ua-trial` containing the four reviewed files and artifacts.sha256.  The hook must be executable.  No development tools are needed on the TV.  Keep a second recovery terminal available.  Pause playback and lower the physical headset gain.  Enable LG's native path first, then connect the device.  Reconnect if needed.  Do not use the copier.
-3. **Check.**  The proposed read-only command is `/bin/sh /run/ua-trial/trial.sh check`.  Stop on any failure.  Only a single eligible playback endpoint already open without hardware parameters under audiooutputd qualifies.  The script tests lock exclusion and release on the actual session directory, probes the runtime, verifies mappings and waits out the supported ten-second start window.  Unsupported properties, paths or policies block the trial.
-4. **Activate.**  The proposed interactive command is `/bin/sh /run/ua-trial/trial.sh start`.  It repeats preflight, checks the card, ID, inode and positive ua.js decision, and installs only `/run/systemd/system/audiooutputd.service.d/90-ua-trial.conf`.  Review the literal ExecStart in [start](trial.sh).  A single successful ticket removal within 30 seconds with a matching requester directory permits appending the hook.  Otherwise the shell executes the stock command.  The script reloads systemd, requests one audiooutputd restart, withdraws the override and checks the stock command and current mapping separately.  A mapping does not prove redirection or audible playback.
-5. **Restore.**  The activation command exits after the watcher takes responsibility for the session.  Choose **Turn off native USB compatibility** in the Sound tab or run `/bin/sh /run/ua-trial/trial.sh restore`.  Activation and restoration use a directory lock.  It revokes selection and the ticket, removes only a matching override, verifies stock configuration and allows one restoration restart if needed.  Stop on failure.  Verify stock command, environment, original preload, no hook mapping, service health and normal audio before removing only the five staged files and empty directory.
+The existing Sound Out watcher acknowledges the session before any service override is installed.  A successful start leaves the library mapped and the stock launch command restored.  Off or confirmed uninstall revokes selection, verifies the stock configuration and permits one restoration restart.  If the app is unavailable, the staged controller's `restore` command uses the same path.  Successful restoration removes the app-staged payload.  Reboot clears the session.
 
-**Limits.**  The [ARM test](tests/recovery.sh) uses the trial's claim code.  The [fake TV](../tests/run.sh) exercises selection and cleanup with mocked preflight and service operations.  Local systemd 259 parsed the generated shell program as one argument to `/bin/sh -c`.  This does not verify the TV's manager, shell environment, service recovery or dynamic loading.  Effective UID and matching paths in the process filesystem cannot rule out mandatory access restrictions.  The requester can disappear after the claim.  Inode reuse and the final check-to-open race remain possible.  The current controller asks once before enabling conversion for eligible devices during the session.  The hook checks the live endpoint on each eligible open.  Repeated unplug and reconnect still require a hardware test.
-
-### Independent emergency rollback
-
-Before activation, keep a second authenticated root terminal open on the same TV.  Record the stock MainPID, ExecStart, DropInPaths, Environment and process LD_* values there.  Confirm that the shell is usable independently of the controller.  Do not start without approval for the restoration restart as well.
-
-If the controller dies and its own restore command is unavailable, first confirm the controller has exited.  Run the following in the recovery terminal only for this trial.  Stop on any error, unexpected ownership or conflicting service changes.  The first block revokes consent and removes only the original hard-linked drop-in.
-
-```sh
-(
-    set -eu
-    cd /run/ua-trial/request
-    if [ -d ticket ]; then rmdir ticket; fi
-    rm -f /run/ua-trial/selection
-    f=/run/systemd/system/audiooutputd.service.d/90-ua-trial.conf
-    if [ -e "$f" ] || [ -L "$f" ]; then
-        [ ! -L "$f" ]
-        [ "$f" -ef override ]
-        rm "$f"
-    fi
-    systemctl daemon-reload
-    systemctl show audiooutputd.service -p ExecStart -p DropInPaths -p Environment -p ActiveState -p MainPID
-)
-```
-
-Verify the exact original command, empty drop-in list and LG preload against the baseline.  Inspect the current PID's maps and environment.  Skip the restart if stock is already running.  Only if restoration is necessary and authorized, use the same single-attempt marker as the controller.  If it already exists or the restart fails, stop.
-
-```sh
-(
-    set -eu
-    cd /run/ua-trial/request
-    test -f attempted
-    mkdir restoring
-    systemctl restart audiooutputd.service
-)
-```
-
-Recheck the new PID, stock command, original preload, absence of hook.so and normal audio.  Leave the recovery evidence in place until verification succeeds.  Never retry, reset start limits or restart audiod.
-
-Activation wakes USB Audio's existing Sound Out watcher and requires its acknowledgment before changing the service.  While the session is active, the watcher checks for removal even when no Sound Out events arrive.  It uses `app_gone` to respect updates and temporary loss of app storage.  Confirmed removal restores stock audio.  If restoration fails, the watcher records the failure and leaves recovery to an explicit Off.
-
-
+For service supervision, the original hardware checkpoint and manual recovery notes remain in Git history at `948a4b4`.  Access to a TV, deployment and service restarts each require the owner's approval.
 
 ## Hardware review checklist
 

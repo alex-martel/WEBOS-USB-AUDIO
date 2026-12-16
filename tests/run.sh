@@ -401,6 +401,46 @@ test_off_tivibro() {
     check "now off" live_is_stock
     check "hook gone" test ! -e "$(HOOK)"
 }
+test_compat_package() {
+    setup26
+    app_install
+    run output lg
+    run on --owner org.ohmybahgosh.usbaudio
+    _assets="$UA_ROOT$APPD/org.ohmybahgosh.usbaudio/assets"
+    mkdir "$_assets/compat"
+    cat > "$_assets/compat/trial.sh" <<'CONTROLLER'
+case "$1" in
+    check) echo paired ;;
+    enable) echo "$2" >> "$UA_ROOT/confirmed-scope" ;;
+    *) exit 2 ;;
+esac
+CONTROLLER
+    touch "$_assets/compat/hook.so" "$_assets/compat/probe"
+    (cd "$_assets/compat" && sha256sum hook.so probe trial.sh && cd .. && sha256sum ua.js) > "$_assets/compat/artifacts.sha256"
+    check "default stages nothing" test ! -e "$UA_ROOT/run/ua-trial"
+    mkdir -p "$UA_ROOT/run"
+    run compat-check
+    check "available restart scope" is "$OUT" paired
+    check "check did not enable" test ! -e "$UA_ROOT/confirmed-scope"
+    run compat-enable
+    check "scope required" is "$RC" 2
+    # In CI the fake TV directory is owned by the test user.
+    mkdir "$T/package-bin"
+    _stat=$(command -v stat)
+    cat > "$T/package-bin/stat" <<STAT
+#!/bin/sh
+if [ "\$3" = "$UA_ROOT/run/ua-trial" ]; then printf '0:'; exec "$_stat" -c %a "\$3"; fi
+exec "$_stat" "\$@"
+STAT
+    chmod 755 "$T/package-bin/stat"
+    PATH="$T/package-bin:$PATH"
+    run compat-enable paired
+    check "paired restart consent passed" is "$(cat "$UA_ROOT/confirmed-scope")" --allow-audiod-restart
+    echo corrupt >> "$_assets/compat/hook.so"
+    run compat-enable single
+    check "damaged package refused" is "$RC" 1
+    check "failed check did not activate" is "$(cat "$UA_ROOT/confirmed-scope")" --allow-audiod-restart
+}
 test_compat_cleanup() {
     app_install
     feeds_c2
@@ -1228,15 +1268,10 @@ TEST
         (cd "$T" || exit 1
          export scenario="$1"
          shift
-         $SH ./test.sh start "$@" < ./enter) > "$T/result" 2>&1
+         if [ "$scenario" != cancelled ] && [ "$#" = 0 ]; then set -- --restart-audiooutputd; fi
+         $SH ./test.sh enable "$@" </dev/null) > "$T/result" 2>&1
     }
-    echo > "$T/enter"
     echo 0 > "$T/state"
-    _open() {
-        printf 'state: OPEN\nowner_pid   : 1234\n' > "$_card/pcm0p/sub0/status"
-        echo 'no setup' > "$_card/pcm0p/sub0/hw_params"
-    }
-    _open
     # Only our staged build artifacts belong in the checksum file.
     cp "$ROOT/native/trial.sh" "$T/trial.sh"
     touch "$T/hook.so" "$T/probe"
@@ -1251,9 +1286,6 @@ TEST
     if _trial native; then check "native refused" false; fi
     check "native reason" grep -Fq 'Playback classification is nativeSupported.' "$T/result"
     dac_no16
-    if _trial running; then check "configured endpoint refused" false; fi
-    check "endpoint reason" grep -Fq 'Expected an OPEN endpoint' "$T/result"
-    _open
     if _trial blocked; then check "preflight refused" false; fi
     if _trial dependent; then check "dependent restart refused" false; fi
     check "C3 dependent identified" grep -Fq 'RequiredBy=audiod.service' "$T/result"
@@ -1265,7 +1297,6 @@ TEST
     check "no early override" test ! -d "$T/drop"
     if _trial cancelled; then check "activation requires session consent" false; fi
     check "cancel before service changes" test ! -e "$T/log"
-    printf 'allow\n\n' > "$T/enter"
     if _trial no_watcher; then check "missing watcher rejected" false; fi
     check "no restart without watcher" test ! -e "$T/log"
     check "supervised trial" _trial ok
@@ -1883,7 +1914,7 @@ test_copy_never_killall() {
 
 for c in fresh check_audiod check_output check_kernel check_configd check_node check_stock \
     on on_twice on_keeps_other_entries flex adopt other_override module module_fails set_fails \
-    off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro compat_cleanup owner_bad \
+    off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro compat_package compat_cleanup owner_bad \
     restart_apply restart_without_hook apply_no_settings apply_configd_late apply_firmware_changed \
     uninstall uninstall_no_storage uninstall_during_update uninstall_ssh_never uninstall_tivibro_stays app_update_refreshes_copy copy_from_tivibro copy_needs_helper \
     use use_off never_switches_by_itself device_status tone backups_kept only_own_files report helper \
