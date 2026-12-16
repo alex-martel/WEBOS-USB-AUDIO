@@ -436,10 +436,22 @@ STAT
     PATH="$T/package-bin:$PATH"
     run compat-enable paired
     check "paired restart consent passed" is "$(cat "$UA_ROOT/confirmed-scope")" --allow-audiod-restart
+    restart
+    run_data apply
+    run_data apply
+    check "one extra activation per boot" is "$(wc -l < "$UA_ROOT/confirmed-scope" | tr -d ' ')" 2
+    restart
+    echo single > "$(DATA)/compat-scope"
+    run_data apply
+    check "changed restart scope refused" is "$RC" 1
+    check "scope mismatch did not restart" is "$(wc -l < "$UA_ROOT/confirmed-scope" | tr -d ' ')" 2
+    run compat-off
+    check "Off forgets consent" test ! -e "$(DATA)/compat-scope"
+    : > "$UA_ROOT/confirmed-scope"
     echo corrupt >> "$_assets/compat/hook.so"
     run compat-enable single
     check "damaged package refused" is "$RC" 1
-    check "failed check did not activate" is "$(cat "$UA_ROOT/confirmed-scope")" --allow-audiod-restart
+    check "failed check did not activate" test ! -s "$UA_ROOT/confirmed-scope"
 }
 test_compat_cleanup() {
     app_install

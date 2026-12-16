@@ -117,6 +117,7 @@ HOOK="$R/var/lib/webosbrew/init.d/50-usb-audio"
 # Per-start files, in RAM, in a folder only root can write
 RUN="$R/tmp/usb-audio"
 COMPAT_DIR="$R/run/ua-trial"
+COMPAT_SCOPE="$DATA/compat-scope"
 # Updating this app: the last check, the install's state and log
 UPD="$RUN/self-update"
 RELEASES="${UA_RELEASE_BASE:-https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/releases}"
@@ -1470,8 +1471,21 @@ compat_stage() (
     cp "$_assets/ua.js" ua.js.new && mv -f ua.js.new ua.js && chmod 700 hook.so probe && sha256sum -c artifacts.sha256 >/dev/null
 )
 
-cmd_compat() {
+cmd_compat() (
+    _boot=no
     is_root || die "$(why root)"
+    if [ "$1" != check ]; then
+        exec 8<"$DATA" || return 1
+        flock -x 8 || return 1
+        if [ "$1" = boot ]; then
+            _scope=$(cat "$COMPAT_SCOPE" 2>/dev/null) || return 0
+            _boot=yes
+            case "$_scope" in single|paired) set -- "$_scope" ;; *) return 1 ;; esac
+            [ ! -d "$COMPAT_DIR/request" ] || return 0
+            secure_run || return 1
+            mkdir "$RUN/compat-attempt" 2>/dev/null || return 0
+        fi
+    fi
     _native=$(native_output_check) || { say "$_native"; return 1; }
     compat_stage || die "Cannot prepare the compatibility files.  Check the installation and session lock."
     case "$1" in
@@ -1479,11 +1493,19 @@ cmd_compat() {
         single|paired)
             _consent=--restart-audiooutputd
             if [ "$1" = paired ]; then _consent=--allow-audiod-restart; fi
-            _result=$(sh "$COMPAT_DIR/trial.sh" enable "$_consent" 2>&1) || { say "$_result"; return 1; }
+            if [ "$_boot" = yes ]; then
+                _available=$(sh "$COMPAT_DIR/trial.sh" check) || return 1
+                [ "$_available" = "$1" ] || return 1
+            fi
+            # A power loss or failed start must not schedule another restart.
+            rm -f "$COMPAT_SCOPE" || return 1
+            write_file "$COMPAT_SCOPE.pending" "$1" || return 1
+            _result=$(sh "$COMPAT_DIR/trial.sh" enable "$_consent" 2>&1) || { rm -f "$COMPAT_SCOPE.pending"; say "$_result"; return 1; }
+            mv -f "$COMPAT_SCOPE.pending" "$COMPAT_SCOPE" || return 1
             say "Compatibility enabled.  Reconnect the device once if LG does not show USB output." ;;
         *) return 1 ;;
     esac
-}
+)
 
 # The session keeps its controller in a private RAM directory.
 # Reuse that version even after an update replaces the shared app script.
@@ -1498,7 +1520,13 @@ compat_file() {
     esac
 }
 
-compat_restore() {
+compat_restore() (
+    if [ -d "$DATA" ] && { [ -f "$COMPAT_SCOPE" ] || [ -f "$COMPAT_SCOPE.pending" ] ||
+        [ -d "$COMPAT_DIR/request" ] || { [ -f "$COMPAT_DIR/app-staged" ] && command -v flock >/dev/null; }; }; then
+        exec 8<"$DATA" || return 1
+        flock -x 8 || return 1
+        rm -f "$COMPAT_SCOPE" "$COMPAT_SCOPE.pending" || return 1
+    fi
     [ -d "$COMPAT_DIR/request" ] || return 0
     if [ -f "$COMPAT_DIR/request/app-restore-v1" ] && compat_file trial.sh &&
        sh "$COMPAT_DIR/trial.sh" restore; then
@@ -1506,7 +1534,7 @@ compat_restore() {
     fi
     say "Stock audio service restoration is incomplete."
     return 1
-}
+)
 
 # copy_on OWNER: turn on speakers + USB
 copy_on() {
@@ -1895,6 +1923,9 @@ cmd_apply() {
     note_prev
     watch_start
     last "on (saved copy: $CLEAN)"
+    if [ -f "$COMPAT_SCOPE" ] && has_line "$(owners)" "$APP_ID"; then
+        cmd_compat boot
+    fi
 }
 
 cmd_use() {
@@ -2074,6 +2105,7 @@ status_json() {
     _loaded=false
     if [ "$_session" = true ] && compat_file trial.sh &&
        sh "$COMPAT_DIR/trial.sh" loaded </dev/null >/dev/null 2>&1; then _loaded=true; fi
+    printf '"compatRemembered":%s,' "$(jb "$(cat "$COMPAT_SCOPE" 2>/dev/null)")"
     printf '"compatSession":%s,"compatLoaded":%s,' "$_session" "$_loaded"
     usb_card
     _cvol='null' _cmix='' _ckind=''

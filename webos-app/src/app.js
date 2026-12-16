@@ -229,6 +229,9 @@
         } else if (on) {
             f += row(T('USB device'), esc(T('none plugged in')), 'dim');
         }
+        if (s.compatRemembered && !s.compatSession) {
+            f += row(T('Experimental native USB compatibility'), esc(T('Enabled for next TV restart')), 'dim');
+        }
         if (s.state !== 'unavailable') {
             var at = s.state === 'lg' ? T('LG turns it on') : (s.hook ? T('Yes') : T('Off'));
             f += row(T('At every start'), esc(at), s.hook || s.state === 'lg' ? 'ok' : 'dim');
@@ -296,7 +299,7 @@
         $('use-row').style.display = copy ? 'none' : '';
         document.querySelector('[data-action="where"]').style.display = copy ? 'none' : '';
         $('compat-row').style.display = on && !copy && d.present && d.sixteenBit === false && !s.compatSession ? '' : 'none';
-        $('compat-off-row').style.display = s.compatSession ? '' : 'none';
+        $('compat-off-row').style.display = s.compatSession || s.compatRemembered ? '' : 'none';
         var showCopy = copy && on;
         $('vol-row').style.display = showCopy ? '' : 'none';
         $('delay-row').style.display = showCopy ? '' : 'none';
@@ -605,7 +608,7 @@
                 confirm(T('Experimental native USB compatibility'),
                     p(esc(scope === 'paired' ? T('Enabling and turning this off briefly restart both TV audio services.') :
                         T('Enabling and turning this off briefly restart the USB audio service.'))) +
-                    p(esc(T('Pause playback and lower the volume.  If the TV loses the USB output, reconnect the device once.'))),
+                    p(esc(T('Also allow this interruption once after each TV restart.  Pause playback and lower the volume before enabling.'))),
                     function () {
                         act(T('Experimental native USB compatibility'), 'compat-enable ' + scope, function (done, text) {
                             message(done && state && state.compatLoaded ? T('Library loaded') : T('Compatibility unavailable'), pre(text));
