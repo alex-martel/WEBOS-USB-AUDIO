@@ -39,7 +39,24 @@ for pass in first second; do
         read -r wake_line <&7
         test -z "$wake_line"
         exec 7>&-
-        qemu-arm -L "$PWD/guest" ./probe ./hook.so "$alsa" "$loader" "$libc"
+        # QEMU user mode supplies guest maps, but no matching guest map_files.
+        # Exercise the exact lookup with a small proc fixture, then dlopen on ARM.
+        mkdir -p proc/self/map_files
+        printf '1000-2000 r-xp 00000000 00:00 0\n' > proc/self/maps
+        ln -s "$loader" proc/self/map_files/1000-2000
+        sed 's|"/proc/self/|"proc/self/|g; s/^int main(/int probe_main(/' probe.c > mapping-test.c
+        cat >> mapping-test.c <<'C'
+int main(int argc, char **argv)
+{
+    return argc == 3 && same_mapping(0x1000, argv[1]) &&
+           !same_mapping(0x1000, argv[2]) && !same_mapping(0x2000, argv[1]) &&
+           !unlink("proc/self/map_files/1000-2000") && !same_mapping(0x1000, argv[1])
+           ? 0 : 1;
+}
+C
+        arm-linux-gnueabi-gcc -O2 mapping-test.c -ldl -o mapping-test
+        qemu-arm -L "$PWD/guest" ./mapping-test "$loader" "$libc"
+        qemu-arm -L "$PWD/guest" ./probe ./hook.so "$alsa"
         if qemu-arm -L "$PWD/guest" ./probe ./hook.so "$alsa" ./hook.so "$libc" 2> rejection; then
             echo 'Probe accepted a mismatched service loader' >&2
             exit 1

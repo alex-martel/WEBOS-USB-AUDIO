@@ -11,7 +11,6 @@
 #include <stdint.h>
 #include <sys/auxv.h>
 #include <sys/stat.h>
-#include <sys/sysmacros.h>
 
 static void *load(const char *path)
 {
@@ -44,13 +43,13 @@ static int same_mapping(uintptr_t address, const char *service_mapping)
     int match = 0;
     while (fgets(line, sizeof(line), maps)) {
         unsigned long start, end;
-        unsigned major_id, minor_id;
-        unsigned long long inode;
-        if (sscanf(line, "%lx-%lx %*s %*s %x:%x %llu",
-                   &start, &end, &major_id, &minor_id, &inode) == 5 &&
+        if (sscanf(line, "%lx-%lx", &start, &end) == 2 &&
             start <= address && address < end) {
-            match = major(target.st_dev) == major_id &&
-                    minor(target.st_dev) == minor_id && target.st_ino == inode;
+            char entry[sizeof("/proc/self/map_files/") + 4 * sizeof(start) + 1];
+            struct stat self;
+            snprintf(entry, sizeof(entry), "/proc/self/map_files/%lx-%lx", start, end);
+            match = stat(entry, &self) == 0 && self.st_dev == target.st_dev &&
+                    self.st_ino == target.st_ino;
             break;
         }
     }
