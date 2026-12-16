@@ -22,12 +22,26 @@ jobs:
           shellcheck -s sh usb-audio.sh tests/run.sh tests/fakebin/luna-send tests/fakebin/mount tests/fakebin/umount tests/fakebin/modprobe tests/fakebin/nyx-cmd tests/fakebin/paplay tests/fakebin/uname tests/fakebin/uacopy tests/fakebin/amixer tests/fakebin/arecord webos-app/build.sh copier/build.sh
           shellcheck scripts/firmware-audit/survey.sh
           shellcheck -s sh scripts/ai-context.sh docs/tivibro-sync/usb-audio-sync.sh
+          shellcheck -s sh alsa/compat.sh
       - name: Script parses under dash and busybox sh
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq busybox dash
           dash -n usb-audio.sh
           busybox sh -n usb-audio.sh
+
+  alsa-config:
+    name: ALSA configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the developer probe and configuration
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2t64
+          python3 tests/alsa-config.py
 
   copier:
     name: Copier (build, measurements)

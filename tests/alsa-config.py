@@ -1,0 +1,215 @@
+"""Exercise generated definitions with Linux libasound, without a sound card."""
+import ctypes as c
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "alsa/compat.sh"
+ID = "123456789abcdef0123456789abcdef0"
+OTHER_ID = "1" * 32
+CARD = "TestUSB"
+INDEX = "2"
+ALSA = c.CDLL("libasound.so.2")
+PTR = c.c_void_p
+ALSA.snd_config_update.argtypes = []
+ALSA.snd_config_update_free_global.argtypes = []
+ALSA.snd_config_search_definition.argtypes = [PTR, c.c_char_p, c.c_char_p, c.POINTER(PTR)]
+ALSA.snd_config_search.argtypes = [PTR, c.c_char_p, c.POINTER(PTR)]
+ALSA.snd_config_get_string.argtypes = [PTR, c.POINTER(c.c_char_p)]
+ALSA.snd_config_get_integer.argtypes = [PTR, c.POINTER(c.c_long)]
+ALSA.snd_config_delete.argtypes = [PTR]
+
+# Match the stock defaults used in the trial. No host ALSA hooks or hardware.
+DEFAULTS = """defaults.pcm { card Internal device 3 subdevice -1 }
+defaults.namehint.extended off
+"""
+
+
+def generate(*args):
+    return subprocess.check_output(["sh", SCRIPT, *args], text=True)
+
+
+class Config(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.auth = Path(directory.name) / "auth.conf"
+        config = Path(directory.name) / "alsa.conf"
+        config.write_text(DEFAULTS + generate("config", CARD, INDEX, str(self.auth)))
+        old = os.environ.copy()
+        # Restore the environment after releasing the process-global config.
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        self.addCleanup(ALSA.snd_config_update_free_global)
+        for key in ("INVOCATION_ID", "ALSA_PCM_CARD", "ALSA_CARD", "ALSA_PCM_DEVICE"):
+            os.environ.pop(key, None)
+        os.environ["ALSA_CONFIG_PATH"] = str(config)
+
+    def publish(self, kernel_id=CARD):
+        # Model the result of the hardware-only card_id lookup. Every other
+        # function, including the optional loading hook, runs in real ALSA.
+        auth = generate("authorize", ID)
+        self.assertIn("{ @func card_id card $CARD }", auth)
+        self.auth.write_text(auth.replace("{ @func card_id card $CARD }", '"' + kernel_id + '"'))
+
+    def resolve(self, name, fields):
+        self.assertGreaterEqual(ALSA.snd_config_update(), 0)
+        root = PTR.in_dll(ALSA, "snd_config")
+        definition = PTR()
+        err = ALSA.snd_config_search_definition(root, b"pcm", name.encode(), c.byref(definition))
+        self.assertGreaterEqual(err, 0, name)
+        try:
+            resolved = []
+            for path, kind in fields:
+                node = PTR()
+                err = ALSA.snd_config_search(definition, path.encode(), c.byref(node))
+                self.assertEqual(err, 0, path)
+                value = c.c_char_p() if kind == "string" else c.c_long()
+                getter = getattr(ALSA, "snd_config_get_" + kind)
+                self.assertEqual(getter(node, c.byref(value)), 0, path)
+                resolved.append(value.value.decode() if kind == "string" else value.value)
+            return tuple(resolved)
+        finally:
+            ALSA.snd_config_delete(definition)
+
+    def raw(self, name):
+        return self.resolve(name, [("type", "string"), ("card", "string"),
+                                   ("device", "integer"), ("subdevice", "integer")])
+
+    def mode(self, name):
+        return self.resolve(name, [("type", "string")])[0]
+
+    def test_stock_fallback(self):
+        self.assertEqual(self.raw("hw"), ("hw", "Internal", 3, -1))
+        self.assertEqual(self.raw("hw:CARD=other-card,DEV=4,SUBDEV=1"), ("hw", "other-card", 4, 1))
+        os.environ.update(ALSA_PCM_CARD="EnvCard", ALSA_PCM_DEVICE="7")
+        self.assertEqual(self.raw("hw"), ("hw", "EnvCard", 7, -1))
+
+    def test_unauthorized_requests_and_other_endpoints(self):
+        self.publish()
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+        os.environ["INVOCATION_ID"] = OTHER_ID
+        self.assertEqual(self.mode("hw:2,0"), "hw")
+        os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.mode("hw:TestUSB,1"), "hw")
+        self.assertEqual(self.mode("hw:Internal,0"), "hw")
+
+    def test_authorized_playback_and_raw_capture(self):
+        self.publish()
+        os.environ["INVOCATION_ID"] = ID
+        fields = [("type", "string"), ("playback.pcm.type", "string"),
+                  ("playback.pcm.slave.pcm.type", "string"), ("capture.pcm.type", "string")]
+        for name in ("hw:TestUSB,0,3", "hw:CARD=2,DEV=0,SUBDEV=3"):
+            self.assertEqual(self.resolve(name, fields), ("asym", "plug", "hw", "hw"))
+            for path in ("playback.pcm.slave.pcm", "capture.pcm"):
+                request = [(path + "." + key, kind) for key, kind in
+                           (("card", "string"), ("device", "integer"), ("subdevice", "integer"))]
+                self.assertEqual(self.resolve(name, request), (CARD, 0, 3))
+
+    def test_reused_index_with_different_id(self):
+        self.publish("DifferentUSB")
+        os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.raw("hw:2,0"), ("hw", "2", 0, -1))
+
+    def test_optional_hook_and_cache(self):
+        os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+        self.publish()
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+        self.assertEqual(self.mode("hw:2,0"), "asym")
+        self.auth.unlink()
+        self.assertEqual(self.mode("hw:2,0"), "asym")
+        ALSA.snd_config_update_free_global()
+        self.assertEqual(self.mode("hw:2,0"), "hw")
+
+    def test_malformed_auth_does_not_authorize(self):
+        os.environ["INVOCATION_ID"] = ID
+        self.auth.write_text("invalid {")
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+
+    def test_config_injection_and_invalid_values(self):
+        for args in (("config", 'Bad.Card', INDEX, str(self.auth)),
+                     ("config", CARD, "02", str(self.auth)),
+                     ("config", CARD, INDEX, '/tmp/quoted"path'),
+                     ("authorize", "0" * 32), ("authorize", ID.upper()), ("authorize", "")):
+            result = subprocess.run(["sh", SCRIPT, *args], capture_output=True, check=False)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertEqual(result.stdout, b"", args)
+
+
+class Probe(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        card = self.root / "proc/asound/card2"
+        (card / "pcm0p/sub0").mkdir(parents=True)
+        (card / "id").write_text(CARD + "\n")
+        self.stream = card / "stream0"
+        self.stream.write_text("""Playback:
+  Interface 1
+  Altset 1
+  Format: S24_3LE
+  Channels: 2
+  Rates: 48000
+Capture:
+  Format: S16_LE
+""")
+        sys = self.root / "sys"
+        interface = sys / "devices/usb/1-1:1.0"
+        interface.mkdir(parents=True)
+        (interface / "uevent").write_text("DEVTYPE=usb_interface\n")
+        (interface.parent / "idVendor").write_text("1234\n")
+        (interface.parent / "idProduct").write_text("5678\n")
+        (sys / "bus/usb").mkdir(parents=True)
+        (interface / "subsystem").symlink_to(sys / "bus/usb")
+        (sys / "class/sound/card2").mkdir(parents=True)
+        (sys / "class/sound/card2/device").symlink_to(interface)
+        random = self.root / "proc/sys/kernel/random"
+        random.mkdir(parents=True)
+        (random / "uuid").write_text(ID + "\n")
+        stock = self.root / "usr/share/alsa"
+        stock.mkdir(parents=True)
+        (stock / "alsa.conf").write_text(DEFAULTS)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        player = bin_dir / "aplay"
+        player.write_text("""#!/bin/sh
+set -eu
+test "$1 $2" = "-D hw:TestUSB,0"
+test "$(stat -c %a "$HOME")" = 700
+test "$(stat -c %a "$ALSA_CONFIG_PATH" "$HOME/auth.conf")" = "$(printf '600\n600')"
+grep -Fq "i$INVOCATION_ID {" "$HOME/auth.conf"
+printf '%s\n' "$HOME"
+exit "${PROBE_RESULT:-0}"
+""")
+        player.chmod(0o755)
+        self.env = dict(os.environ, UA_ROOT=str(self.root),
+                        PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
+
+    def probe(self, expected_exit=0):
+        return subprocess.run(["sh", SCRIPT, "probe", CARD, INDEX],
+                              env=dict(self.env, PROBE_RESULT=str(expected_exit)),
+                              text=True, capture_output=True, check=False)
+
+    def test_private_config_is_removed_even_if_playback_fails(self):
+        for status in (0, 7):
+            result = self.probe(status)
+            self.assertEqual(result.returncode, status, result.stderr)
+            path = result.stdout.strip()
+            self.assertTrue(path.startswith("/tmp/ua-alsa-probe."), result)
+            self.assertFalse(Path(path).exists(), path)
+
+    def test_unsupported_playback_is_rejected_before_launch(self):
+        self.stream.write_text(self.stream.read_text().replace("S24_3LE", "S16_LE"))
+        result = self.probe()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not match the trial layout", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+
+if __name__ == "__main__":
+    ALSA.snd_asoundlib_version.restype = c.c_char_p
+    print("libasound", ALSA.snd_asoundlib_version().decode(), flush=True)
+    unittest.main()

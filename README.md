@@ -328,6 +328,10 @@ sh usb-audio.sh measure        # speakers + USB: what each of the TV's sound fee
 
 Turned on over SSH, it's listed as turned on by **SSH**, and only `off` over SSH (or the app's switch) removes that claim.
 
+## Native USB format conversion development
+
+A developer probe can test ALSA format conversion in a single player process.  See the C3 trial results, probe instructions and open questions for stock service activation in [Native USB ALSA development](alsa/README.md).
+
 ## FAQ
 
 **Is this LG's own feature?**

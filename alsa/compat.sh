@@ -1,0 +1,178 @@
+#!/bin/sh
+# Developer-only ALSA configuration and one-shot playback probe.
+set -eu
+export LC_ALL=C
+
+ROOT=${UA_ROOT:-}
+ASOUND=$ROOT/proc/asound
+SYS=$ROOT/sys
+STOCK=$ROOT/usr/share/alsa/alsa.conf
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+card_name() {
+    case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+    case "$1" in *[A-Za-z_]*) [ "${#1}" -le 15 ] ;; *) return 1 ;; esac
+}
+
+card_index() {
+    case "$1" in [0-9]|[1-9][0-9]) return 0 ;; *) return 1 ;; esac
+}
+
+invocation() {
+    case "$1" in *[!0-9a-f]*|00000000000000000000000000000000) return 1 ;; esac
+    [ "${#1}" -eq 32 ]
+}
+
+config_path() {
+    case "$1" in /*) ;; *) return 1 ;; esac
+    case "$1" in *[!A-Za-z0-9_./-]*) return 1 ;; esac
+}
+
+# Match only the selected ID or index and device 0 before loading authorization.
+override() {
+    if ! card_name "$1" || ! card_index "$2" || ! config_path "$3"; then
+        fail "Invalid card, index or authorization path."
+    fi
+    for key in "$1" "$2"; do
+        cat <<CONFIG
+ua_alsa.candidate."$key".d0 {
+    @hooks [ { func load files [ "$3" ] errors false } ]
+}
+CONFIG
+    done
+    cat <<CONFIG
+ua_alsa.valid."$1" {
+    @args [ SUBDEV ]
+    @args.SUBDEV { type integer }
+    type asym
+    playback.pcm {
+        type plug
+        slave.pcm { type hw card "$1" device 0 subdevice \$SUBDEV }
+    }
+    capture.pcm { type hw card "$1" device 0 subdevice \$SUBDEV }
+}
+CONFIG
+    cat <<'CONFIG'
+pcm.!hw {
+    @args [ CARD DEV SUBDEV ]
+    @args.CARD {
+        type string
+        default {
+            @func getenv
+            vars [ ALSA_PCM_CARD ALSA_CARD ]
+            default { @func refer name defaults.pcm.card }
+        }
+    }
+    @args.DEV {
+        type integer
+        default {
+            @func igetenv
+            vars [ ALSA_PCM_DEVICE ]
+            default { @func refer name defaults.pcm.device }
+        }
+    }
+    @args.SUBDEV {
+        type integer
+        default { @func refer name defaults.pcm.subdevice }
+    }
+    @func refer
+    name {
+        @func concat
+        strings [
+            "ua_alsa.candidate." $CARD ".d" $DEV ".i"
+            { @func getenv vars [ INVOCATION_ID ] default "none" }
+            ":CARD=" $CARD ",SUBDEV=" $SUBDEV
+        ]
+    }
+    default {
+        type hw
+        card $CARD
+        device $DEV
+        subdevice $SUBDEV
+        hint {
+            show { @func refer name defaults.namehint.extended }
+            description "Direct hardware device without any conversions"
+        }
+    }
+}
+CONFIG
+}
+
+# The kernel card ID must still match after choosing a candidate.
+authorize() {
+    invocation "$1" || fail "Invalid invocation ID."
+    cat <<CONFIG
+i$1 {
+    @args [ CARD SUBDEV ]
+    @args.CARD { type string }
+    @args.SUBDEV { type integer }
+    @func refer
+    name {
+        @func concat
+        strings [
+            "ua_alsa.valid." { @func card_id card \$CARD } ":SUBDEV=" \$SUBDEV
+        ]
+    }
+    default { type hw card \$CARD device 0 subdevice \$SUBDEV }
+}
+CONFIG
+}
+
+# Only exercise the playback layout observed in the trial.
+endpoint() (
+    card=$ASOUND/card$2
+    [ "$(cat "$card/id")" = "$1" ] && [ -d "$card/pcm0p/sub0" ] || return 1
+    set -- "$card"/pcm*p
+    [ "$#" -eq 1 ] && [ "$1" = "$card/pcm0p" ] || return 1
+    link=$SYS/class/sound/${card##*/}/device
+    path=$(readlink -f "$link") || return 1
+    case "$path" in "$SYS"/devices/*) ;; *) return 1 ;; esac
+    [ "$path/subsystem" -ef "$SYS/bus/usb" ] &&
+        grep -Fxq DEVTYPE=usb_interface "$path/uevent" || return 1
+    awk '
+        /^Playback:$/ { playback = 1; next }
+        /^Capture:$/ { playback = 0 }
+        playback && $1 == "Altset" && $2 != "=" { altsets++ }
+        playback && $1 == "Format:" { formats++; format = ($0 ~ /Format:[ \t]+S24_3LE[ \t]*$/) }
+        playback && $1 == "Channels:" { channels++; stereo = ($2 == 2 && NF == 2) }
+        playback && $1 == "Rates:" { rates++; rate = ($2 == 48000 && NF == 2) }
+        END { exit !(altsets == 1 && formats == 1 && format && channels == 1 && stereo && rates == 1 && rate) }
+    ' "$card/stream0" || return 1
+    stat -c '%d:%i' "$card" "$path" || return 1
+    cat "$path/../idVendor" "$path/../idProduct" || return 1
+    if [ -r "$path/../serial" ]; then cat "$path/../serial" || return 1; fi
+    printf '%s\n' "$path"
+)
+
+# Run one fresh ALSA process. The config directory is private and temporary.
+# A successful probe gives no permission to change the service or its config.
+probe() (
+    if ! card_name "$1" || ! card_index "$2"; then fail "Invalid card or index."; fi
+    if ! config_path "$STOCK" || [ ! -r "$STOCK" ]; then fail "Stock ALSA config is unavailable."; fi
+    before=$(endpoint "$1" "$2") || fail "USB playback endpoint does not match the trial layout."
+    id=$(tr -d '-' < "$ROOT/proc/sys/kernel/random/uuid")
+    invocation "$id" || fail "Could not get a fresh invocation ID."
+    umask 077
+    dir=$(mktemp -d /tmp/ua-alsa-probe.XXXXXXXX) || exit 1
+    trap 'rm -f "$dir/probe.conf" "$dir/auth.conf"; rmdir "$dir"' EXIT
+    trap 'exit 1' HUP INT TERM
+    {
+        printf '<%s>\n' "$STOCK"
+        override "$1" "$2" "$dir/auth.conf"
+    } > "$dir/probe.conf"
+    authorize "$id" > "$dir/auth.conf"
+    [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed before playback."
+    status=0
+    HOME=$dir XDG_CONFIG_HOME=$dir ALSA_CONFIG_PATH=$dir/probe.conf INVOCATION_ID=$id \
+        timeout 5 aplay -D "hw:$1,0" -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero || status=$?
+    [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed during playback."
+    exit "$status"
+)
+
+case "$#:${1:-}" in
+    4:config) override "$2" "$3" "$4" ;;
+    2:authorize) authorize "$2" ;;
+    3:probe) probe "$2" "$3" ;;
+    *) fail "Usage: compat.sh config CARD INDEX AUTH_FILE | authorize INVOCATION_ID | probe CARD INDEX" ;;
+esac

@@ -2,6 +2,10 @@
 
 Every change that matters to someone using USB Audio, newest first.  The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).  The same changes in other languages: [Русский](docs/changelog.ru.md), [Español](docs/changelog.es.md).
 
+## [Unreleased]
+
+- Added a developer probe for USB playback format conversion in one ALSA process.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added

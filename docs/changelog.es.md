@@ -2,6 +2,10 @@
 
 Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En inglés: [CHANGELOG.md](../CHANGELOG.md).
 
+## [Sin publicar]
+
+- Se añadió una prueba para desarrolladores que comprueba la conversión del formato de audio USB en un solo proceso de ALSA.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added
