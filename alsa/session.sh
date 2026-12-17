@@ -406,33 +406,61 @@ EOF_NEW
     return 1
 )
 
-alsa_pcm_observed() {
-    alsa_pcm="$ASOUND/card$alsa_index/pcm0p/sub0"
-    awk -v pid="${alsa_active%% *}" '
-        $1 == "owner_pid:" && $2 == pid { owner=1 }
+alsa_pcm_running_owner() {
+    awk '
+        { sub(/[ \t]*:[ \t]*/, ": ") }
+        $1 == "owner_pid:" && $2 ~ /^[1-9][0-9]*$/ { owner=$2 }
         $1 == "state:" && $2 == "RUNNING" { running=1 }
-        END { exit !(owner && running) }
-    ' "$alsa_pcm/status" 2>/dev/null &&
-    grep -qx 'format: S24_3LE' "$alsa_pcm/hw_params" &&
-    grep -qx 'channels: 2' "$alsa_pcm/hw_params" &&
-    grep -q '^rate: 48000 ' "$alsa_pcm/hw_params"
+        END {
+            if (!running) exit 1
+            print (owner ? owner : "?")
+        }
+    ' "$1/status" 2>/dev/null
+}
+
+alsa_check_pcm() {
+    alsa_pcm="$ASOUND/card$alsa_index/pcm0p/sub0"
+    pcm_owner=$(alsa_pcm_running_owner "$alsa_pcm") || return 0
+    pcm_params=$(awk '
+        $1 == "format:" && $2 ~ /^[A-Z0-9_]+$/ { format=$2 }
+        $1 == "channels:" && $2 ~ /^[1-9][0-9]*$/ { channels=$2 }
+        $1 == "rate:" && $2 ~ /^[1-9][0-9]*$/ { rate=$2 }
+        $1 == "access:" && $2 ~ /^[A-Z0-9_]+$/ { access=$2 }
+        END { print (format ? format : "?"), (channels ? channels : "?"),
+                    (rate ? rate : "?"), (access ? access : "unknown") }
+    ' "$alsa_pcm/hw_params" 2>/dev/null) || pcm_params='? ? ? unknown'
+    # Ignore a stream that stopped or changed ownership during the sample.
+    [ "$(alsa_pcm_running_owner "$alsa_pcm")" = "$pcm_owner" ] || return 0
+    read -r pcm_format pcm_channels pcm_rate pcm_access <<EOF_PARAMS
+$pcm_params
+EOF_PARAMS
+    expected_owner=${alsa_active%% *}
+    if [ "$pcm_owner" != '?' ] && [ "$pcm_owner" != "$expected_owner" ] &&
+        [ ! -d "$R/proc/$expected_owner/task/$pcm_owner" ]; then
+        die "Running USB PCM has unexpected owner PID $pcm_owner (expected audiooutputd PID $expected_owner or one of its threads)."
+    fi
+    if { [ "$pcm_format" != '?' ] && [ "$pcm_format" != S24_3LE ]; } ||
+        { [ "$pcm_channels" != '?' ] && [ "$pcm_channels" != 2 ]; } ||
+        { [ "$pcm_rate" != '?' ] && [ "$pcm_rate" != 48000 ]; }; then
+        die "Running USB PCM is incompatible (format $pcm_format, channels $pcm_channels, rate $pcm_rate)."
+    fi
+    if [ -z "$alsa_pcm_reported" ] && [ "$pcm_owner" != '?' ] &&
+        [ "$pcm_format" = S24_3LE ] && [ "$pcm_channels" = 2 ] && [ "$pcm_rate" = 48000 ]; then
+        say "Running USB PCM verified (owner PID $pcm_owner, $pcm_format, $pcm_channels channels, $pcm_rate Hz, access $pcm_access)."
+        alsa_pcm_reported=1
+    fi
 }
 
 alsa_monitor() {
     alsa_uptime=$(awk 'NR == 1 && $1 ~ /^[0-9]+[.][0-9]+$/ {print int($1)}' "$R/proc/uptime")
     [ -n "$alsa_uptime" ] || die "Could not read the session clock."
     alsa_deadline=$((alsa_uptime + 900))
-    alsa_usb_idle=0
+    alsa_pcm_reported=''
     while [ "$alsa_uptime" -lt "$alsa_deadline" ]; do
         alsa_owned_link && [ "$(alsa_running)" = "$alsa_active" ] &&
         [ "$(alsa_endpoint)" = "$alsa_target" ] || die "The service or USB endpoint changed."
         route=$(sound_get) && [ -n "$route" ] || die "Sound Out is unavailable."
-        if is_usb "$route" && ! alsa_pcm_observed; then
-            alsa_usb_idle=$((alsa_usb_idle + 1))
-            [ "$alsa_usb_idle" -lt 6 ] || die "No running converted USB PCM was observed."
-        else
-            alsa_usb_idle=0
-        fi
+        if is_usb "$route"; then alsa_check_pcm; fi
         sleep 2
         alsa_uptime=$(awk 'NR == 1 && $1 ~ /^[0-9]+[.][0-9]+$/ {print int($1)}' "$R/proc/uptime")
         [ -n "$alsa_uptime" ] || die "Could not read the session clock."

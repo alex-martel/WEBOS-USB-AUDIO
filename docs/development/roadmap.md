@@ -4,7 +4,7 @@ Continue on `feat/alsa-native-compat` in [draft PR #2](https://github.com/alex-m
 
 ## Current review
 
-The manual service controller is experimental and available from a development checkout.  Read-only C3 diagnostics established the stock config and include digests, loader, library identities, process environment and paired restart properties.  The next owner-run preflight needs the dongle to enumerate so the endpoint can be reviewed.  Then review ownership of the link, atomic gate replacement, the native flag's RAM lifetime, single restart limits and safe routing before the first service-changing trial.  The owner runs all hardware-changing commands after independent review.
+The manual service controller is experimental and available from a development checkout.  On the C3, the owner passed preflight, the standalone probe, audible native activation and automatic restoration with `4f8fd8c`.  The next trial should capture the one-time native PCM diagnostic, check remote volume, and observe restoration for flicker.  The owner runs all hardware-changing commands after independent review.
 
 ## C3 validation order
 

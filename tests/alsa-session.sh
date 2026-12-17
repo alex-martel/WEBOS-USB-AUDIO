@@ -73,7 +73,9 @@ setup() {
     }
     sp_off() { record profile-off; }
     owners() { if [ -f "$R/owners" ]; then cat "$R/owners"; fi; }
-    sleep() { :; }
+    sleep() {
+        if [ "$1" = 2 ]; then printf '910.00 0.00\n' > "$R/proc/uptime"; fi
+    }
     timeout() {
         shift
         [ "$1:$2:$3:$4" = "udevadm:trigger:--action=add:$R/sys/devices/trial/interface" ] || return 1
@@ -99,6 +101,15 @@ check() {
 }
 missing() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 expect_trace() { [ "$(cat "$R/trace")" = "$1" ]; }
+
+pcm_fixture() {
+    mkdir -p "$ASOUND/card2/pcm0p/sub0"
+    pcm="$ASOUND/card2/pcm0p/sub0"
+    printf 'state: RUNNING\nowner_pid   : %s\n' "$1" > "$pcm/status"
+    printf 'access: MMAP_INTERLEAVED\nformat: %s\nchannels: %s\nrate: %s (%s/1)\n' \
+        "$2" "$3" "$4" "$4" > "$pcm/hw_params"
+}
+
 trace_recovery='probe
 activation-restart
 profile-on
@@ -115,6 +126,40 @@ run_case() {
         manual-route)
             alsa_monitor() { printf 'tv_speaker\n' > "$R/route"; }
             ;;
+        pcm-idle)
+            samples=0
+            sleep() {
+                samples=$((samples + 1))
+                case "$samples" in
+                    1) pcm_fixture 99 S16_LE 1 44100; printf 'closed\n' > "$pcm/status" ;;
+                    2) printf 'state: SETUP\nowner_pid: 99\n' > "$pcm/status" ;;
+                    3) printf 'state: PREPARED\nowner_pid: 99\n' > "$pcm/status" ;;
+                    4) printf 'state: RUNNING\n' > "$pcm/status"; printf 'closed\n' > "$pcm/hw_params" ;;
+                    5) printf 'state: XRUN\nowner_pid: 99\n' > "$pcm/status" ;;
+                esac
+                printf '%s\n' "$samples" > "$R/samples"
+                if [ "$samples" -lt 9 ]; then printf '909.00 0.00\n'
+                else printf '910.00 0.00\n'; fi > "$R/proc/uptime"
+            }
+            ;;
+        pcm-valid|pcm-thread-owner|pcm-bad-rate)
+            owner=2
+            if [ "$case_name" = pcm-thread-owner ]; then
+                owner=42
+                mkdir -p "$R/proc/2/task/$owner"
+            fi
+            pcm_fixture "$owner" S24_3LE 2 48000
+            samples=0
+            sleep() {
+                samples=$((samples + 1))
+                if [ "$case_name" = pcm-bad-rate ]; then pcm_fixture 2 S24_3LE 2 44100; fi
+                if [ "$samples" -lt 2 ]; then printf '909.00 0.00\n'
+                else printf '910.00 0.00\n'; fi > "$R/proc/uptime"
+            }
+            ;;
+        pcm-wrong-owner) pcm_fixture 99 S24_3LE 2 48000 ;;
+        pcm-bad-format) pcm_fixture 2 S16_LE 2 48000 ;;
+        pcm-bad-channels) pcm_fixture 2 S24_3LE 1 48000 ;;
         dangling) ln -s "$R/unrelated" "$alsa_link" ;;
         user-config) printf 'user config\n' > "$alsa_link" ;;
         scope-changed) : > "$R/bad-scope" ;;
@@ -131,8 +176,32 @@ run_case() {
             expected=$(printf '%s\n' "$trace_recovery" | awk '{print} $0=="rediscover" {print "monitor"}')
             check expect_trace "$expected"
             ;;
-        endpoint-changes|unexpected-restart|udev-fails|silent-output)
+        endpoint-changes|unexpected-restart|udev-fails)
             check test "$rc" = 1
+            check expect_trace "$trace_recovery"
+            ;;
+        pcm-idle)
+            check test "$rc" = 0
+            check test "$(cat "$R/samples")" = 9
+            if grep -q 'Running USB PCM' "$R/output"; then die "Idle PCM produced a diagnostic."; fi
+            check expect_trace "$trace_recovery"
+            ;;
+        pcm-valid|pcm-thread-owner|pcm-bad-rate)
+            if [ "$case_name" = pcm-bad-rate ]; then
+                check test "$rc" = 1
+                check grep -q '^Running USB PCM is incompatible .*rate 44100' "$R/output"
+            else check test "$rc" = 0; fi
+            check test "$(grep -c '^Running USB PCM verified' "$R/output")" = 1
+            check grep -Fxq "Running USB PCM verified (owner PID $owner, S24_3LE, 2 channels, 48000 Hz, access MMAP_INTERLEAVED)." "$R/output"
+            check expect_trace "$trace_recovery"
+            ;;
+        pcm-wrong-owner|pcm-bad-format|pcm-bad-channels)
+            check test "$rc" = 1
+            if [ "$case_name" = pcm-wrong-owner ]; then
+                check grep -q '^Running USB PCM has unexpected owner PID 99' "$R/output"
+            else
+                check grep -q '^Running USB PCM is incompatible' "$R/output"
+            fi
             check expect_trace "$trace_recovery"
             ;;
         manual-route)
@@ -187,7 +256,8 @@ activation-restart'
     check test "$(sound_get)" = external_arc
 }
 
-for test in success manual-route endpoint-changes unexpected-restart udev-fails profile-fails interrupted silent-output \
+for test in success manual-route endpoint-changes unexpected-restart udev-fails profile-fails interrupted \
+    pcm-idle pcm-valid pcm-thread-owner pcm-wrong-owner pcm-bad-format pcm-bad-channels pcm-bad-rate \
     restart-fails restore-fails dangling user-config scope-changed; do
     (run_case "$test")
     passed=$((passed + 1))
