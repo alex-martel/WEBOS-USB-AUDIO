@@ -607,7 +607,11 @@ alsa_start() {
     alsa_monitor
 }
 
-alsa_luna() { timeout 5 "$alsa_luna_command" "$@"; }
+# Use the timeout only inside the explicit ALSA command subshell.
+alsa_bound_luna() {
+    # shellcheck disable=SC2329 # The app's routing and profile helpers call luna.
+    luna() { timeout 5 "$LUNA" "$@" < /dev/null; }
+}
 
 alsa_lock() {
     alsa_runtime_ok || die "The private ALSA runtime under /tmp is unavailable."
@@ -692,7 +696,7 @@ alsa_app_start_failed() {
     say "ALSA activation did not finish.  Select a working Sound Out if needed, then review status and run off --accept-audio-restarts."
 }
 
-alsa_app_on() (
+alsa_app_on() {
     alsa_recovery_pending && die "ALSA compatibility needs Off or recovery before enabling it again."
     alsa_c3_digest || die "The reviewed C3 configuration is unavailable."
     alsa_check_start "$1" "$2" "$alsa_digest"
@@ -728,7 +732,7 @@ alsa_app_on() (
     trap - EXIT HUP INT TERM
     watch_start 9>&-
     say "Native USB with ALSA compatibility is armed."
-)
+}
 
 alsa_valid_invocation() {
     case "$1" in *[!0-9a-f]*|00000000000000000000000000000000) return 1 ;; esac
@@ -742,7 +746,7 @@ alsa_status_invocation() (
     alsa_valid_invocation "$invocation" && printf '%s\n' "$invocation"
 )
 
-alsa_app_status() (
+alsa_app_status() {
     if ! alsa_recovery_pending; then say disabled; return; fi
     if ! alsa_app_read; then say "recovery-needed Invalid ownership record."; return; fi
     if [ "$(alsa_boot_id 2>/dev/null)" != "$app_boot" ]; then say "recovery-needed Boot changed or could not be verified."; return; fi
@@ -762,9 +766,9 @@ alsa_app_status() (
     elif [ "$pair" != "$expected_pair" ]; then say "stale audiod invocation changed."
     else say armed
     fi
-)
+}
 
-alsa_app_off() (
+alsa_app_off() {
     alsa_app_read || die "Invalid ALSA ownership record.  Leave it in place for review."
     boot=$(alsa_boot_id) || die "Could not establish whether the TV rebooted."
     restart=''
@@ -825,15 +829,14 @@ alsa_app_off() (
     if [ -z "$other_owners" ]; then rm -f "$ADDED" || die "Could not clear native USB ownership."; fi
     if ! sync || ! rm "$ALSA_RECORD"; then die "Could not clear ALSA recovery state."; fi
     say "Native USB with ALSA compatibility is off."
-)
+}
 
 cmd_alsa_app() (
     is_root || die "ALSA compatibility needs root."
     umask 077
     alsa_lock
     if alsa_legacy_present; then die "Restore the legacy experimental session first."; fi
-    alsa_luna_command=$LUNA
-    LUNA=alsa_luna
+    alsa_bound_luna
     case "$1" in
         on) alsa_app_on "$2" "$3" ;;
         off)
@@ -857,8 +860,7 @@ cmd_alsa_session() (
             return 0
             ;;
         4:check)
-            alsa_luna_command=$LUNA
-            LUNA=alsa_luna
+            alsa_bound_luna
             alsa_preflight "$2" "$3" "$4"
             say "The read-only ALSA service preflight passed.  The playback probe and restart checks still run at activation."
             return 0
@@ -877,8 +879,7 @@ cmd_alsa_session() (
     fi
     alsa_lock
     alsa_recovery_pending && die "Turn off ALSA compatibility before starting an experimental session."
-    alsa_luna_command=$LUNA
-    LUNA=alsa_luna
+    alsa_bound_luna
     if [ "$1" = restore ]; then
         if [ ! -e "$ALSA_SESSION" ] && [ ! -L "$ALSA_SESSION" ]; then say "No live ALSA session."; return 0; fi
         alsa_restore || die "ALSA restoration is incomplete.  Follow the development recovery notes."

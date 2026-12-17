@@ -12,6 +12,11 @@ say() { printf '%s\n' "$*"; }
 record() { printf '%s\n' "$*" >> "$R/trace"; }
 alsa_recovery_pending() { [ -e "$ALSA_RECORD" ] || [ -L "$ALSA_RECORD" ]; }
 
+load_controller() {
+    # shellcheck source=alsa/session.sh
+    . "$HERE/alsa/session.sh"
+}
+
 setup() {
     R="$TEST_ROOT/$1"
     ALSA_RUNTIME="$R/tmp/ua-alsa"
@@ -47,8 +52,7 @@ setup() {
     printf '%s\n' "$R/sys/devices/trial/interface" > "$R/interface"
     : > "$R/trace"
     digest=$(sha256sum "$stock" | awk '{print $1}')
-    # shellcheck source=alsa/session.sh
-    . "$HERE/alsa/session.sh"
+    load_controller
     fixture_uid=$(id -u)
     # The fake TV runs without root. Preserve real modes and inode checks.
     stat() {
@@ -508,8 +512,7 @@ printf 'ok   c3_config\n'
     case_name=stock_runtime
     setup "$case_name"
     # Restore the real inspection functions for paths and systemd responses.
-    # shellcheck source=alsa/session.sh
-    . "$HERE/alsa/session.sh"
+    load_controller
     AUDIOD="$R/usr/sbin/audiod"
     mkdir -p "$R/usr/sbin" "$R/usr/bin" "$R/lib" "$R/usr/lib" "$R/proc/101" "$R/proc/102"
     lib="$R/usr/lib/libasound.so.2.0.0"
@@ -814,11 +817,13 @@ watch-start'
             check test "$(owners)" = app.tivibro.tv
             check test -f "$ADDED"
             check test "$(sound_get)" = usb_speaker
-            check sh -c '! grep -Eq "handback|profile-off|watch-stop" "$1"' sh "$R/trace"
+            if grep -Eq 'handback|profile-off|watch-stop' "$R/trace"; then
+                die "Off touched the other owner's output or native switch."
+            fi
             ;;
         app-deliberate-route)
             check test "$(sound_get)" = tv_speaker
-            check sh -c '! grep -q handback "$1"' sh "$R/trace"
+            if grep -q handback "$R/trace"; then die "Off replaced the manually selected Sound Out."; fi
             ;;
         app-remembered-route) check test "$(sound_get)" = tv_speaker_external_arc ;;
         app-reboot) check test "$(grep -c restart "$R/trace")" = 1 ;;
