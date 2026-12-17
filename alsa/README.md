@@ -2,7 +2,34 @@
 
 The goal is native single-output USB playback for endpoints that need a format LG does not send.  LG keeps ownership of the PCM, routing and remote volume.  ALSA's standard `plug` PCM converts playback over inline `hw`.  Capture goes to an inline hardware PCM.  The experimental backend uses POSIX shell and stock tools.  It needs no architecture-specific binary, preload change, systemd override or daemon-reload.
 
-The development checkout provides a standalone probe and a foreground manual service session.  The ordinary app still offers automatic selection, stock native playback and the audio copier.  App integration and boot activation are later milestones.  See the [evidence and decisions](../docs/development/findings.md) and [review and hardware plan](../docs/development/roadmap.md).
+The development checkout provides app commands for persistent manual enablement, a standalone probe and a foreground diagnostic session.  The installed app still offers automatic selection, stock native playback and the audio copier.  UI, packaging and boot activation are later milestones.  See the [evidence and decisions](../docs/development/findings.md) and [review and hardware plan](../docs/development/roadmap.md).
+
+## Explicit app lifecycle
+
+**Owner-run only after independent review.**  The current path is for the reviewed C3 environment and accepts one exclusive SSH owner.  Keep the compatible development checkout available through Off.  Start with eARC selected, gains low, the copier and native USB off, the Nova 7P attached and no other USB Audio owner or startup hook.  Check the live card ID and index in `/proc/asound/cards`.  The example uses card `A7P` at index `2`.
+
+```sh
+sh usb-audio.sh alsa-session check A7P 2 fbcae1033c90a32bbda2d88296ba104ee0527dcbe2fec4380b1cee65f895b89c
+sh usb-audio.sh on --alsa --accept-audio-restarts A7P 2
+sh usb-audio.sh status
+sh usb-audio.sh status --json
+sh usb-audio.sh use
+sh usb-audio.sh off --accept-audio-restarts
+```
+
+`on` checks the reviewed C3 configuration, runs the standalone probe and returns after one verified paired service restart and the initial targeted USB discovery.  `status --json` reports `alsaCompatibility.state` and `detail`.  **Armed** means the rule is available to matching opens, even with no USB card attached.  **Stale** means a service invocation changed.  **Recovery needed** means ownership, service state or transaction completion could not be verified.  `use` refuses stale or uncertain compatibility.  The app's regular Sound Out watcher handles its usual routing tasks.  Closing the invoking shell ends no session, and there is no expiry, ALSA monitor or boot authorization.
+
+Off and explicit recovery use the same command.  Off disarms new PCM opens, uses the last remembered non-USB output when handing back from USB, removes only the recorded link and restores the native flag if this is the last owner.  It uses a checked restoration restart when services from the same boot could still hold the old configuration.  The native handback uses the existing volume limit and preserves mute.  A later non-USB output selection is preserved.
+
+If playback is silent, select a working Sound Out in the LG menu and review `status`.  For incomplete or uncertain restarts, review both service jobs and invocation IDs, current Sound Out, the native switch and the recorded link.  Recovery can disarm and clean up owned state, but it will never retry an uncertain restart in the same boot.  If the reviewer and owner choose a normal reboot after examining the state, run the same Off command afterward.  A changed boot ID allows cleanup of an owned dangling link without restarting fresh services.  Keep unknown user files and conflicting runtime files for review.  Do not use a legacy checkout or an installed app to manage the compatibility trial.
+
+### C3 validation sequence
+
+1. Record the tested commit and firmware.  Run the read-only check and standalone probe before enabling.  Record the two service invocation IDs and the starting Sound Out and mute state.
+2. Enable and confirm the command returns with `armed` status and both invocation IDs changed once.  Verify native playback, remote volume and Hearth.  Close the invoking SSH shell, reconnect for read-only checks, and leave playback idle past the former 15-minute limit.
+3. Observe three natural USB unplug/reconnect cycles.  Check `armed` while disconnected, audible recovery, unchanged service invocation IDs, manual Sound Out and mute behavior.  Compare PCM state, owner PID and parameters while audio is running.
+4. Test Off while USB is selected and in a separate trial after selecting a non-USB output.  Verify stock playback, mute and safe volume, one restoration restart, removal of the link and record, and no compatibility startup hook.
+5. Schedule interrupted operation or unexpected service restart tests separately with the reviewer.  Verify status and `use` refuse uncertain compatibility, then exercise explicit recovery.  Active-session power loss, update, uninstall and legacy shared-owner interaction require separate review.
 
 ## Standalone probe
 
@@ -42,7 +69,7 @@ Older experimental checkouts used `/run/ua-alsa-session`.  If `status` reports l
 
 LG handles Sound Out on disconnect and reconnect.  For the authorized audiooutputd invocation, ALSA checks the live card ID and USB Audio driver at PCM open.  Playback device zero uses a plug with an S24_3LE stereo 48 kHz hardware leg.  Capture goes to raw hardware.  The numeric card index can change.  A device presenting the same ALSA card ID and driver can qualify if it supports the fixed hardware parameters.  The controller reports the first verified running PCM again after observing the card disappear or change index.
 
-Forced controller death can require manual recovery, and changing the gate applies to new PCM opens.  The first-open reconnect path is pending owner validation.  If playback remains silent after reconnect, manually reselect USB to reopen it.  Check the [hardware plan](../docs/development/roadmap.md) before testing replacement devices or service failure.
+Forced controller death can require manual recovery, and changing the gate applies to new PCM opens.  The owner verified first-open reconnect on the C3 at `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753`.  The explicit app lifecycle still awaits owner validation.  Check the [hardware plan](../docs/development/roadmap.md) before testing replacement devices or service failure.
 
 ## Offline checks
 

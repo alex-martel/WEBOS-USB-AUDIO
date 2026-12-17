@@ -10,12 +10,19 @@ passed=0
 die() { printf '%s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 record() { printf '%s\n' "$*" >> "$R/trace"; }
+alsa_recovery_pending() { [ -e "$ALSA_RECORD" ] || [ -L "$ALSA_RECORD" ]; }
 
 setup() {
     R="$TEST_ROOT/$1"
     ALSA_RUNTIME="$R/tmp/ua-alsa"
     ALSA_SESSION="$ALSA_RUNTIME/session"
     ALSA_LEGACY_SESSION="$R/run/ua-alsa-session"
+    DATA="$R/data"
+    ALSA_RECORD="$DATA/alsa-compat"
+    OWNERS="$R/owners"
+    ADDED="$DATA/added"
+    PREV="$DATA/prev-output"
+    MODE=profile
     MOUNTS="$R/mounts"
     ASOUND="$R/asound"
     mkdir -p "$R/run" "$R/tmp" "$R/home/root" "$R/proc/sys/kernel/random" "$R/usr/share/alsa" "$R/usr/bin" "$ASOUND"
@@ -27,6 +34,7 @@ setup() {
     stock="$R/usr/share/alsa/alsa.conf"
     printf '%s\n' '# stock placeholder' > "$stock"
     printf '%s\n' 'aabb1122-aabb-1122-aabb-aabb1122aabb' > "$R/proc/sys/kernel/random/uuid"
+    printf '%s\n' '00000000-0000-0000-0000-000000000001' > "$R/proc/sys/kernel/random/boot_id"
     printf '%s\n' '10.00 10.00' > "$R/proc/uptime"
     printf 'tmpfs %s/tmp tmpfs rw,relatime 0 0\n' "$R" > "$MOUNTS"
     printf 'external_arc\n' > "$R/route"
@@ -70,14 +78,16 @@ setup() {
     alsa_ctl() {
         case "$1" in
             restart)
-                if [ -f "$ALSA_SESSION/restoring" ]; then
+                if [ -f "$ALSA_SESSION/restoring" ] || grep -q ' restoring$' "$ALSA_RECORD" 2>/dev/null; then
                     record restore-restart
                     [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] || return 1
-                    [ "$case_name" != restore-fails ] || return 1
+                    [ "$case_name" != restore-fails ] && [ ! -f "$R/fail-restore" ] || return 1
                 else
                     record activation-restart
                     [ "$(cat "$ALSA_SESSION/gate.conf")" = '!ua_alsa_gate {}' ] &&
-                        [ -L "$alsa_link" ] && [ "$case_name" != restart-fails ] || return 1
+                        [ -L "$alsa_link" ] && [ "$case_name" != restart-fails ] &&
+                        [ ! -f "$R/fail-activation" ] || return 1
+                    if [ -f "$R/app-test" ]; then grep -q ' activating$' "$ALSA_RECORD" || return 1; fi
                 fi
                 old=$(cat "$R/invocation")
                 printf '%s\n' "$((old + 1))" > "$R/invocation"
@@ -85,7 +95,12 @@ setup() {
                 printf '%s\n' "$((old + 1))" > "$R/pair-invocation"
                 ;;
             show)
-                [ "$3:$4:$5" = "-p:InvocationID:--value" ] || return 1
+                [ ! -f "$R/unreadable-service" ] || return 1
+                case "$3:$4:$5:${6:-}" in
+                    -p:ActiveState:-p:InvocationID) printf 'ActiveState=active\nInvocationID=' ;;
+                    -p:InvocationID:--value:) ;;
+                    *) return 1 ;;
+                esac
                 case "$2" in
                     audiooutputd.service) printf '%032d\n' "$(cat "$R/invocation")" ;;
                     audiod.service) printf '%032d\n' "$(cat "$R/pair-invocation")" ;;
@@ -104,19 +119,22 @@ setup() {
         [ "$(alsa_find_index)" = "$alsa_index" ] || return 1
         cat "$R/endpoint" "$R/interface"
     }
-    alsa_idle_native() { [ "$(sound_get)" = external_arc ]; }
+    alsa_idle_native() { [ "$(sound_get)" = external_arc ] && [ -z "$(owners)" ]; }
     sound_get() { cat "$R/route"; }
     is_usb() { [ "$1" = usb_speaker ]; }
     sound_handback() { record "handback $1"; printf '%s\n' "$1" > "$R/route"; }
     sp_live() { LIVE=''; }
     sp_on() {
         record profile-on
-        if [ "$case_name" = interrupted ]; then exit 130; fi
+        case "$case_name" in interrupted|app-interrupted-native) exit 130 ;; esac
+        if [ -f "$R/app-test" ]; then
+            grep -q ' native$' "$ALSA_RECORD" && [ -f "$ADDED" ] && [ "$(owners)" = ssh ] || return 1
+        fi
         grep -Fq 'i00000000000000000000000000000002 {' "$ALSA_SESSION/gate.conf" &&
             [ "$case_name" != profile-fails ]
     }
     sp_off() { record profile-off; }
-    owners() { if [ -f "$R/owners" ]; then cat "$R/owners"; fi; }
+    owners() { if [ -f "$OWNERS" ]; then cat "$OWNERS"; fi; }
     sleep() {
         if [ "$1" = 2 ]; then printf '910.00 0.00\n' > "$R/proc/uptime"; fi
     }
@@ -633,4 +651,190 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
 )
 passed=$((passed + 1))
 printf 'ok   stock_runtime\n'
+
+setup_app() {
+    setup "$1"
+    : > "$R/app-test"
+    alsa_c3_digest() { alsa_digest=$digest; }
+    secure_data() { mkdir -p "$DATA"; }
+    note_prev() { write_file "$PREV" "$(sound_get)"; }
+    write_file() { printf '%s\n' "$2" > "$1.new" && mv "$1.new" "$1"; }
+    owner_add() { printf '%s\n' "$1" > "$OWNERS"; }
+    owner_del() {
+        check test -f "$ALSA_RECORD"
+        check missing "$ALSA_SESSION"
+        check missing "$alsa_link"
+        owners | awk -v owner="$1" '$0 != owner' > "$OWNERS.new" && mv "$OWNERS.new" "$OWNERS"
+    }
+    watch_start() { [ ! -e /proc/self/fd/9 ] && record watch-start; }
+    watch_stop() { record watch-stop; }
+    sync() { :; }
+    lg_handback() {
+        [ "$1" = require-output ] || return 1
+        route=$(sound_get)
+        [ -n "$route" ] || return 1
+        if is_usb "$route"; then sound_handback "$(cat "$PREV")" || return 1; fi
+    }
+    lg_undo() {
+        [ "$(cat "$ALSA_SESSION/gate.conf" 2>/dev/null || :)" != "$(command sh "$alsa_compat" authorize 00000000000000000000000000000002 A7P)" ] ||
+            return 1
+        lg_handback "$1" || return 1
+        sp_off
+    }
+    # shellcheck disable=SC2329 # Fail if this production path calls the experimental monitor.
+    alsa_monitor() { die "The app lifecycle must not enter foreground monitoring."; }
+}
+
+app_case() (
+    case_name=$1
+    setup_app "$case_name"
+    check test "$(alsa_app_status)" = disabled
+    if [ "$case_name" = app-conflict ]; then
+        ln -s "$R/unrelated" "$alsa_link"
+        if cmd_alsa_app on A7P 2; then die "Accepted an unknown dangling link."; fi
+        check test "$(readlink "$alsa_link")" = "$R/unrelated"
+        check missing "$ALSA_RECORD"
+        return 0
+    fi
+    if [ "$case_name" = app-activation-uncertain ]; then
+        : > "$R/fail-activation"
+        if cmd_alsa_app on A7P 2; then die "Accepted a failed activation restart."; fi
+        check test "$(alsa_app_status)" = 'recovery-needed Activation or restoration is incomplete.'
+        if cmd_alsa_app off; then die "Accepted an uncertain activation after recovery."; fi
+        check test "$(grep -c restart "$R/trace")" = 1
+        check missing "$alsa_link"
+        check test -f "$ALSA_RECORD"
+        return 0
+    fi
+    if [ "$case_name" = app-prepared ]; then
+        secure_data
+        app_nonce=$(alsa_nonce)
+        app_boot=$(alsa_boot_id)
+        app_phase=''
+        check alsa_app_phase prepared
+        check cmd_alsa_app off
+        check missing "$ALSA_RECORD"
+        check test ! -s "$R/trace"
+        return 0
+    fi
+    if [ "$case_name" = app-prepared-link ]; then
+        secure_data
+        app_nonce=$(alsa_nonce)
+        app_boot=$(alsa_boot_id)
+        app_phase=''
+        check alsa_app_phase prepared
+        check mkdir -m 700 -p "$ALSA_SESSION"
+        ln -s "$ALSA_SESSION/override.$app_nonce.conf" "$alsa_link"
+        : > "$R/bad-scope"
+        if cmd_alsa_app off; then die "Accepted an unverified restoration scope."; fi
+        check missing "$alsa_link"
+        check grep -q ' loaded$' "$ALSA_RECORD"
+        rm "$R/bad-scope"
+        check cmd_alsa_app off
+        check test "$(grep -c restore-restart "$R/trace")" = 1
+        return 0
+    fi
+    if [ "$case_name" = app-interrupted-native ]; then
+        if cmd_alsa_app on A7P 2; then die "Accepted interrupted native enable."; fi
+        check test "$(alsa_app_status)" = 'recovery-needed Activation or restoration is incomplete.'
+        check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
+        check cmd_alsa_app off
+        check missing "$ALSA_RECORD"
+        check test "$(grep -c restart "$R/trace")" = 2
+        return 0
+    fi
+    check cmd_alsa_app on A7P 2
+    check test "$(alsa_app_status)" = armed
+    check expect_trace 'probe
+activation-restart
+profile-on
+rediscover
+watch-start'
+    case "$case_name" in
+        app-hotplug)
+            gate=$(stat -c '%i' "$ALSA_SESSION/gate.conf")
+            printf '%s\n' unplugged > "$R/index"
+            check test "$(alsa_app_status)" = armed
+            printf '3\n' > "$R/index"
+            check test "$(alsa_app_status)" = armed
+            check test "$(stat -c '%i' "$ALSA_SESSION/gate.conf")" = "$gate"
+            check test "$(grep -c restart "$R/trace")" = 1
+            ;;
+        app-output-restart)
+            printf '3\n' > "$R/invocation"
+            check test "$(alsa_app_status)" = 'stale audiooutputd invocation changed.'
+            check test "$(grep -c restart "$R/trace")" = 1
+            ;;
+        app-pair-restart)
+            printf '3\n' > "$R/pair-invocation"
+            check test "$(alsa_app_status)" = 'stale audiod invocation changed.'
+            ;;
+        app-unreadable)
+            : > "$R/unreadable-service"
+            check test "$(alsa_app_status)" = 'recovery-needed Could not verify both audio services.'
+            rm "$R/unreadable-service"
+            ;;
+        app-deliberate-route)
+            printf 'tv_speaker\n' > "$R/route"
+            ;;
+        app-remembered-route)
+            printf 'tv_speaker_external_arc\n' > "$PREV"
+            ;;
+        app-reboot)
+            rm -r "$ALSA_RUNTIME"
+            printf '%s\n' '00000000-0000-0000-0000-000000000002' > "$R/proc/sys/kernel/random/boot_id"
+            printf 'external_arc\n' > "$R/route"
+            check test -L "$alsa_link"
+            check test "$(alsa_app_status)" = 'recovery-needed Boot changed or could not be verified.'
+            ;;
+        app-replaced-link)
+            rm "$alsa_link"
+            printf 'user config\n' > "$alsa_link"
+            if cmd_alsa_app off; then die "Removed someone else's configuration."; fi
+            check grep -Fxq 'user config' "$alsa_link"
+            check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
+            check test -f "$ALSA_RECORD"
+            return 0
+            ;;
+        app-other-owner)
+            printf 'app.tivibro.tv\n' >> "$OWNERS"
+            ;;
+        app-restore-uncertain)
+            : > "$R/fail-restore"
+            if cmd_alsa_app off; then die "Accepted a failed restoration restart."; fi
+            if cmd_alsa_app off; then die "Retried an uncertain restoration."; fi
+            check test "$(grep -c restore-restart "$R/trace")" = 1
+            check test -f "$ALSA_RECORD"
+            return 0
+            ;;
+    esac
+    check cmd_alsa_app off
+    case "$case_name" in
+        app-other-owner)
+            check test "$(owners)" = app.tivibro.tv
+            check test -f "$ADDED"
+            check test "$(sound_get)" = usb_speaker
+            check sh -c '! grep -Eq "handback|profile-off|watch-stop" "$1"' sh "$R/trace"
+            ;;
+        app-deliberate-route)
+            check test "$(sound_get)" = tv_speaker
+            check sh -c '! grep -q handback "$1"' sh "$R/trace"
+            ;;
+        app-remembered-route) check test "$(sound_get)" = tv_speaker_external_arc ;;
+        app-reboot) check test "$(grep -c restart "$R/trace")" = 1 ;;
+        *) check test "$(sound_get)" = external_arc ;;
+    esac
+    check test "$(alsa_app_status)" = disabled
+    check missing "$alsa_link"
+    check missing "$ALSA_RECORD"
+    check test -f "$ALSA_RUNTIME/lock"
+)
+
+for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route \
+    app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
+    app-reboot app-conflict app-replaced-link app-other-owner app-restore-uncertain; do
+    app_case "$app_test"
+    passed=$((passed + 1))
+    printf 'ok   %s\n' "$app_test"
+done
 printf '%s ALSA lifecycle tests passed\n' "$passed"

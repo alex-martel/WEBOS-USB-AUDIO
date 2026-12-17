@@ -33,8 +33,9 @@
 # "off" unmounts it, and a start without the hook is a stock TV.  It's found
 # by what audiod reads, not by the webOS version.
 #
-# It never writes a system partition, restarts a service or kills a
-# process.  The only thing it mounts is that RAM copy, on webOS 26.  It never switches the sound to the USB device
+# Ordinary native enablement never writes a system partition or restarts a
+# service.  The optional ALSA backend requires separate restart consent.
+# The only thing native enablement mounts is that RAM copy, on webOS 26.  It never switches the sound to the USB device
 # by itself ("use" does, when asked).  "off" puts the sound back to the
 # output it had before, first, so nobody is left in silence.
 #
@@ -48,8 +49,10 @@
 #                     sound output, the last start
 #   check [--json]    read-only: would "on" work on this TV, and why not
 #   on                turn on now and at every start (adds the startup hook)
+#   on --alsa --accept-audio-restarts CARD INDEX  explicit C3 compatibility
 #   off               sound back to the previous output, then turn off and
 #                     remove the hook (kept on while another app wants it)
+#   off --accept-audio-restarts  turn off or recover app-owned ALSA compatibility
 #   use               switch the sound to the plugged-in USB device now
 #   output lg|copy    LG's USB output, or speakers + USB (a copy of the TV's
 #                     sound, for webOS 4 to 6 or to keep the speakers on)
@@ -120,6 +123,7 @@ RUN="$R/tmp/usb-audio"
 ALSA_RUNTIME="$R/tmp/ua-alsa"
 ALSA_SESSION="$ALSA_RUNTIME/session"
 ALSA_LEGACY_SESSION="$R/run/ua-alsa-session"
+ALSA_RECORD="$DATA/alsa-compat"
 # Updating this app: the last check, the install's state and log
 UPD="$RUN/self-update"
 RELEASES="${UA_RELEASE_BASE:-https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/releases}"
@@ -581,6 +585,18 @@ why() {
 # ------------------------------------------------------------- owners
 
 owners() { grep -v '^$' "$OWNERS" 2>/dev/null; }
+alsa_recovery_pending() { [ -e "$ALSA_RECORD" ] || [ -L "$ALSA_RECORD" ]; }
+alsa_load() {
+    [ -f "$HERE/alsa/session.sh" ] && [ -f "$HERE/alsa/compat.sh" ] || return 1
+    # shellcheck source=alsa/session.sh
+    . "$HERE/alsa/session.sh"
+}
+alsa_status() (
+    if ! alsa_recovery_pending; then say disabled
+    elif alsa_load; then alsa_app_status
+    else say "recovery-needed Run status from the compatible development checkout."
+    fi
+)
 owner_add() {
     has_line "$(owners)" "$1" && return 0
     secure_data
@@ -657,6 +673,7 @@ SHARERS="$APP_ID app.tivibro.tv"
 # After an app update, the copy the hook runs gets the newest script any
 # sharing app carries, so whichever app was updated last brings its fixes
 refresh_copy() {
+    if alsa_recovery_pending; then return 0; fi
     [ -f "$DATA/usb-audio.sh" ] || return 0
     _best=$DATA/usb-audio.sh
     for _sa in $SHARERS; do
@@ -1611,6 +1628,7 @@ cmd_check() {
 cmd_on() {
     _ow=${1:-$(default_owner)}
     is_root || die "$(why root)"
+    alsa_recovery_pending && die "Turn off ALSA compatibility before changing backends."
     _want=$(cget output)
     if [ "$_want" = copy ]; then copy_on "$_ow"; return 0; fi
     if [ -z "$_want" ] && ! check_all && copy_check; then copy_on "$_ow"; return 0; fi
@@ -1668,6 +1686,7 @@ cmd_on() {
 cmd_off() {
     _ow=${1:-}
     is_root || die "$(why root)"
+    alsa_recovery_pending && die "From the compatible checkout, run off --accept-audio-restarts."
     # Who stays on after this one goes
     if [ -n "$_ow" ]; then _gone=$_ow; else _gone="$APP_ID
 ssh"; fi
@@ -1689,21 +1708,22 @@ ssh"; fi
 # undo: sound back first, then the name out of the list, the saved copy
 # cleaned, the hook and the state folder removed
 undo() {
+    if alsa_recovery_pending; then return 1; fi
     watch_stop
     copy_stop
     usbonly_release
     # On a TV only ever in speakers + USB, LG's switch was never touched
     if [ -f "$ADDED" ] || ! copying; then lg_undo || return 1; fi
+    if alsa_recovery_pending; then return 1; fi
     hook_remove
     [ -d "$DATA" ] && [ ! -L "$DATA" ] && rm -rf "$DATA"
     [ -d "$RUN" ] && [ ! -L "$RUN" ] && rm -rf "$RUN"
     return 0
 }
 
-# lg_undo: the sound off the USB device first, then LG's switch off and its
-# saved copy cleaned
-lg_undo() {
+lg_handback() {
     _cur=$(sound_get)
+    if [ "${1:-}" = require-output ] && [ -z "$_cur" ]; then return 1; fi
     if is_usb "$_cur"; then
         _to=$(cat "$PREV" 2>/dev/null)
         if [ -z "$_to" ] || is_usb "$_to"; then _to=tv_speaker; fi
@@ -1713,6 +1733,13 @@ lg_undo() {
         fi
         log_change sound-back "$_cur"
     fi
+    return 0
+}
+
+# lg_undo: the sound off the USB device first, then LG's switch off and its
+# saved copy cleaned
+lg_undo() {
+    lg_handback "${1:-}" || return 1
     if configd_up 0 && stock_get; then
         if has_line "$LIVE" "$FLAG" && [ -f "$ADDED" ] && ! has_line "$STOCK" "$FLAG"; then
             backup_db off
@@ -1746,6 +1773,10 @@ last() {
 
 # At every start, from the hook: one try, never a loop
 cmd_apply() {
+    if alsa_recovery_pending; then
+        say "ALSA compatibility is managed explicitly.  Use status or Off from its checkout."
+        return 0
+    fi
     [ -n "$(owners)" ] || { say "No owners: nothing to do."; return 0; }
     refresh_copy
     # Owners whose app was uninstalled
@@ -1788,6 +1819,9 @@ cmd_apply() {
 
 cmd_use() {
     is_root || die "$(why root)"
+    if alsa_recovery_pending && [ "$(alsa_status)" != armed ]; then
+        die "ALSA compatibility is inactive or could not be verified.  Check status and recover it before selecting USB."
+    fi
     device || die "No USB sound device is plugged in."
     if copying; then say "In speakers + USB, the sound already goes to the speakers and to $DEV_NAME."; return 0; fi
     if ! live_get || ! has_line "$LIVE" "$FLAG"; then die "USB sound is off.  Turn it on first."; fi
@@ -1989,11 +2023,15 @@ status_json() {
     printf '"device":{"present":%s,"card":%s,"name":%s,"channels":%s,"rates":%s,"playing":%s,"formats":%s,"sixteenBit":%s},' \
         "$(jb "$DEV_NAME")" "$(js "$DEV_CARD")" "$(js "$DEV_NAME")" "$(js "$DEV_CH")" "$(js "$DEV_RATES")" "$(jb "$DEV_PLAYING")" "$(js "$DEV_FORMATS")" "$(jb "$DEV_S16")"
     printf '"lastApply":{"time":%s,"result":%s},' "$(jn "${_lr%% *}")" "$(js "${_lr#* }")"
+    _alsa=$(alsa_status)
+    case "$_alsa" in *' '*) _alsa_detail=${_alsa#* } ;; *) _alsa_detail='' ;; esac
+    printf '"alsaCompatibility":{"state":%s,"detail":%s},' "$(js "${_alsa%% *}")" "$(js "$_alsa_detail")"
     printf '"mode":%s,"webos":%s,"firmware":%s}\n' "$(js "$MODE")" "$(js "$(webos)")" "$(js "$(firmware)")"
 }
 
 status_text() {
     gather
+    say "ALSA compatibility: $(alsa_status)"
     case "$STATE" in
         on) say "USB sound: On" ;;
         off) say "USB sound: Off" ;;
@@ -2075,12 +2113,29 @@ mode
 
 case "${1:-}" in
     on|off|use|apply|output|set)
-        if [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ] ||
+        if { ! alsa_recovery_pending && { [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; }; } ||
             [ -e "$ALSA_LEGACY_SESSION" ] || [ -L "$ALSA_LEGACY_SESSION" ]; then
             die "Restore the experimental ALSA session before changing USB Audio settings."
         fi
         ;;
 esac
+case "${1:-}" in
+    output|set) alsa_recovery_pending && die "Turn off ALSA compatibility before changing backends." ;;
+esac
+if [ "${1:-}:${2:-}" = on:--alsa ]; then
+    [ "$#" = 5 ] && [ "$3" = --accept-audio-restarts ] ||
+        die "Usage: sh usb-audio.sh on --alsa --accept-audio-restarts CARD INDEX"
+    alsa_load || die "ALSA compatibility requires its development checkout."
+    cmd_alsa_app on "$4" "$5"
+    exit $?
+fi
+if [ "${1:-}:${2:-}" = off:--accept-audio-restarts ]; then
+    [ "$#" = 2 ] || die "Usage: sh usb-audio.sh off --accept-audio-restarts"
+    alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."
+    alsa_load || die "Run recovery from the compatible development checkout."
+    cmd_alsa_app off
+    exit $?
+fi
 
 case "${1:-status}" in
     status) if [ "${2:-}" = --json ]; then status_json; else status_text; fi ;;
@@ -2107,9 +2162,7 @@ case "${1:-status}" in
     changes) changes "${2:-}" ;;
     version) say "$VERSION" ;;
     alsa-session)
-        [ -f "$HERE/alsa/session.sh" ] || die "The experimental controller requires a development checkout."
-        # shellcheck source=alsa/session.sh
-        . "$HERE/alsa/session.sh"
+        alsa_load || die "The experimental controller requires a development checkout."
         shift
         cmd_alsa_session "$@"
         ;;

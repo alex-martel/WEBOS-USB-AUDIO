@@ -38,6 +38,16 @@ All four PCM verification messages reported owner PID 10095, S24_3LE, stereo, 48
 
 The interposer's hardware checkpoint at `948a4b4` was separate.  Its endpoint rules, paired restart consent, scope checks, safe volume handback and targeted rediscovery informed this controller.  The old launch overrides, custom loader and binaries were specific to the interposer.  Its manager reload independently caused flicker with Hearth foreground.  The reviewed interposer head `4d4b319` has no hardware result.
 
+## Explicit app lifecycle evidence
+
+Phase 4 reuses the tested PCM-open-time rule and the experimental controller's checked activation primitives.  The app path uses on-demand status, its existing owner list and Sound Out watcher, and a durable ownership record for explicit recovery.  No ALSA-specific process observes PCM or service state after activation returns.
+
+The lifecycle fixtures exercise real ownership files and symlinks with simulated audio service, endpoint and route behavior.  They cover an unchanged gate while disconnected or renumbered, stale invocations for either service, unreadable status, interrupted enable and restore, and removing a demonstrably owned dangling link after a modeled reboot.  Explicit Off leaves unknown replacement configs in place.  The fake-TV suite exercises real app command guards and the reused native routing, volume, mute and owner helpers.  These checks do not establish behavior after a real C3 restart or power loss.
+
+In throwaway Podman containers, all 45 lifecycle cases and all 120 fake-TV cases passed under each of BusyBox, dash and Bash.  All 15 retained configuration tests passed with libasound 1.2.14, using real libasound evaluation with modeled successful card lookups and virtual PCM plugins.
+
+The persistent path has not been validated on the TV.  `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753` remains the hardware checkpoint for the invocation-scoped rule and diagnostic session.
+
 ## C3 preflight diagnostics
 
 The owner and reviewer examined the stock C3 read-only after `98422fa`.  The stock glibc loader could list `aplay` dependencies.  Its `/lib` libasound alias and the audio service's `/usr/lib` alias resolved to the same filesystem device and inode.  The controller now compares loader and library identities with the daemon maps and accepts the observed BSP search path.  Both service units were under `/etc/systemd/system`, with the expected restart dependency, empty drop-ins and no reload pending.

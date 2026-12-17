@@ -1618,6 +1618,35 @@ test_alsa_session_guards_native_and_copy() {
     check "no hook created" test ! -e "$UA_ROOT/var/lib/webosbrew/init.d/50-usb-audio"
 }
 
+test_alsa_app_command_guards() {
+    json
+    check "compatibility disabled" is "$(field alsaCompatibility.state)" '"disabled"'
+    run on --alsa A7P 2
+    check "activation requires restart consent" is "$RC" 1
+    check "no state folder" test ! -e "$(DATA)"
+    mkdir -p "$(DATA)" "$UA_ROOT/tmp/ua-alsa/session" "$(dirname "$(HOOK)")"
+    printf 'unreadable owner record\n' > "$(DATA)/alsa-compat"
+    printf 'org.ohmybahgosh.usbaudio\nssh\n' > "$(DATA)/owners"
+    : > "$(HOOK)"
+    plug
+    json
+    check "reports uncertain ownership" is "$(field alsaCompatibility.state)" '"recovery-needed"'
+    run on --owner app.tivibro.tv
+    check "blocks another owner" is "$RC" 1
+    run off
+    check "Off requires restart consent" has 'off --accept-audio-restarts'
+    run use
+    check "use refuses unverified compatibility" has 'recover it before selecting USB'
+    run output copy
+    check "copy cannot take over" is "$RC" 1
+    run apply
+    check "apply avoids raw native fallback" live_is_stock
+    check "apply retains recovery record" test -f "$(DATA)/alsa-compat"
+    check "apply retains the installed hook" test -f "$(HOOK)"
+    check "apply does not prune owners" test "$(wc -l < "$(DATA)/owners")" -eq 2
+    check "Sound Out untouched" is "$(sound)" tv_speaker_external_arc
+}
+
 for c in fresh check_audiod check_output check_kernel check_configd check_node check_stock \
     on on_twice on_keeps_other_entries flex adopt other_override module module_fails set_fails \
     off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro owner_bad \
@@ -1632,6 +1661,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     t "$c" "test_$c"
 done
 t alsa_session_guards_native_and_copy test_alsa_session_guards_native_and_copy
+t alsa_app_command_guards test_alsa_app_command_guards
 
 echo
 echo "$pass passed, $fail failed ($SHELL_NAME)"

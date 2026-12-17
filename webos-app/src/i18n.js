@@ -650,6 +650,10 @@
     // start), line by line.  "  - " starts a reason in a list.
     var esScript = [
         [/^Restore the experimental ALSA session before changing USB Audio settings\.$/, 'Restaura la sesión experimental de ALSA antes de cambiar los ajustes de USB Audio.'],
+        [/^Turn off ALSA compatibility before changing backends\.$/, 'Desactiva la compatibilidad con ALSA antes de cambiar el modo de salida.'],
+        [/^From the compatible checkout, run off --accept-audio-restarts\.$/, 'Ejecuta off --accept-audio-restarts desde la copia de desarrollo compatible.'],
+        [/^ALSA compatibility is managed explicitly\.  Use status or Off from its checkout\.$/, 'La compatibilidad con ALSA se gestiona manualmente.  Usa status u off desde su copia de desarrollo.'],
+        [/^ALSA compatibility is inactive or could not be verified\.  Check status and recover it before selecting USB\.$/, 'La compatibilidad con ALSA está inactiva o no se pudo verificar.  Consulta status y recupérala antes de seleccionar USB.'],
         [/^(.+) doesn't take 16-bit sound \((.+)\), and LG's USB output only sends 16-bit\.$/, '$1 no acepta sonido de 16 bits ($2), y la salida USB de LG solo envía 16 bits.'],
         [/^(\s*- )?It isn't running as root\.  Root through the Homebrew Channel is needed\.$/, '$1No se está ejecutando como root.  Hace falta root a través del Homebrew Channel.'],
         [/^(\s*- )?This TV has no node, which it needs to read and write configd's settings safely\.$/, '$1Este televisor no tiene node, que hace falta para leer y escribir los ajustes de configd con seguridad.'],
@@ -726,6 +730,10 @@
 
     var ruScript = [
         [/^Restore the experimental ALSA session before changing USB Audio settings\.$/, 'Восстановите исходное состояние после экспериментального сеанса ALSA, прежде чем менять настройки USB Audio.'],
+        [/^Turn off ALSA compatibility before changing backends\.$/, 'Отключите совместимость с ALSA перед сменой режима вывода.'],
+        [/^From the compatible checkout, run off --accept-audio-restarts\.$/, 'Выполните off --accept-audio-restarts из совместимой копии проекта.'],
+        [/^ALSA compatibility is managed explicitly\.  Use status or Off from its checkout\.$/, 'Совместимость с ALSA управляется вручную.  Используйте status или off из копии проекта.'],
+        [/^ALSA compatibility is inactive or could not be verified\.  Check status and recover it before selecting USB\.$/, 'Совместимость с ALSA отключена или её не удалось проверить.  Проверьте status и восстановите совместимость перед выбором USB.'],
         [/^(.+) doesn't take 16-bit sound \((.+)\), and LG's USB output only sends 16-bit\.$/, '$1 не принимает 16-битный звук ($2), а USB-выход LG отправляет только 16 бит.'],
         [/^(\s*- )?It isn't running as root\.  Root through the Homebrew Channel is needed\.$/, '$1Работает не от root.  Нужен root через Homebrew Channel.'],
         [/^(\s*- )?This TV has no node, which it needs to read and write configd's settings safely\.$/, '$1На этом телевизоре нет node, а он нужен, чтобы безопасно читать и менять настройки configd.'],
