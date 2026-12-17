@@ -20,7 +20,15 @@ Running USB PCM verified (owner PID 29912, S24_3LE, 2 channels, 48000 Hz, access
 ^CALSA session restored.
 ```
 
-This is the known-good hardware checkpoint for the manual session.  Capture and the new controller hotplug path still need owner validation.  Linux records the opening task's PID, so a verified audiooutputd thread also counts as expected ownership.  [Linux PCM procfs and ownership source](https://github.com/torvalds/linux/blob/v6.12/sound/core/pcm.c)
+This is the known-good hardware checkpoint for the manual session.  Linux records the opening task's PID, so a verified audiooutputd thread also counts as expected ownership.  [Linux PCM procfs and ownership source](https://github.com/torvalds/linux/blob/v6.12/sound/core/pcm.c)
+
+### December 17, 2026 hotplug checkpoint
+
+The owner tested `3d481f22c7b5bd5509ce4eb01ae4e48b9dac7743` on the same C3.  Preflight and activation passed with `/tmp/ua-alsa`.  Activation and restoration showed no visible flicker.  Native USB playback and remote volume worked, and eARC playback worked after restoration.  Disconnect disarmed the gate and LG fell back to eARC.  Same-port reconnect dynamically reauthorized the Nova 7P without a usable serial.  Audible playback returned after manually switching eARC to USB, with the same PCM owner PID as before disconnect.  Capture and automatic playback recovery remain unvalidated.
+
+After reconnect and automatic USB selection, PCM owner PID 8689 was in `OPEN` with `no setup`, zero hardware and application pointers, and an unmuted 30% mixer.  After eARC to USB, owner 8689 was `RUNNING` at S24_3LE, stereo, 48000 Hz, MMAP_INTERLEAVED, with period size 1024 and buffer size 16384.  The mixer settings stayed the same and playback was audible.  A targeted USB add event and reapplying USB Sound Out failed to restore audio.  Both manual and Luna-driven eARC to USB switching recovered audio without another service restart.
+
+The leading explanation is that audiooutputd opens the raw PCM while the gate is disarmed and retains that unconfigured handle after reauthorization.  The snapshots and successful route change support the explanation.  The exact order of LG's open and the gate write remains inferred.
 
 The interposer's hardware checkpoint at `948a4b4` was separate.  Its endpoint rules, paired restart consent, scope checks, safe volume handback and targeted rediscovery informed this controller.  The old launch overrides, custom loader and binaries were specific to the interposer.  Its manager reload independently caused flicker with Hearth foreground.  The reviewed interposer head `4d4b319` has no hardware result.
 
@@ -49,13 +57,13 @@ The owner confirmed that `/tmp` is a writable root-owned tmpfs with mode 1777.  
 
 An earlier manually configured C3 session recovered playback after unplug and replug without rediscovery.  The Nova 7P returned with the same ALSA ID and index and audiooutputd kept ownership.  That supports LG's ability to reconnect naturally.  It did not test the controller's revocation, identity checks or card renumbering.
 
-The owner found that the C3's Nova 7P does not expose a usable USB serial under the rules at `856a29390f1ad591d087e149898b0d269f08dd2a`.  The owner has not tried controller hotplug on the TV.
+The owner found that the C3's Nova 7P does not expose a usable USB serial under the rules at `856a29390f1ad591d087e149898b0d269f08dd2a`.  The later `3d481f2` trial verified serial-less reauthorization and manual playback recovery.
 
 The session poll disarms the gate when the connection snapshot changes.  LG handles fallback and output selection.  Reauthorization requires one supported USB playback endpoint, the original ALSA card ID, matching vendor and product IDs, the same port and interface, the same playback layout, and the same verified audio service invocation.  If either connection reports a usable serial, both must report the same serial.  The controller checks the current card index and capabilities in a fresh snapshot before publishing.  It reports the first verified running PCM once per authorization.
 
 The static ALSA override dispatches eligible device-zero lookups through the atomically replaced gate.  Numeric card aliases allow a different index with the same ALSA configuration already cached.  The gate contains only the currently authorized name and numeric index, and checks the live card ID and index before selecting conversion.  Current playback handles still need to reopen.  If LG opens the raw PCM before reauthorization, the owner may need to reselect USB.  Reauthorization sends no synthetic rediscovery and needs no service restart.
 
-These checks establish compatibility for the experimental format conversion.  An indistinguishable replacement can qualify, especially when neither connection has a usable serial.  There is also a window between the last connection check and disarm when a device could reuse the same ALSA identifiers.  The revised hotplug behavior has been tested offline.
+These checks establish compatibility for the experimental format conversion.  An indistinguishable replacement can qualify, especially when neither connection has a usable serial.  There is also a window between the last connection check and disarm when a device could reuse the same ALSA identifiers.
 
 The main global effect is overriding the named `pcm.hw` for root clients that read the user ALSA file.  The fallback reproduces the trial defaults.  An independently reviewed master digest, conflict checks, service namespace and environment checks, and a positive probe with the matching libasound are prerequisites for exposure.  These checks cannot guarantee all custom argument forms or unrelated root clients behave the same.  The gate is operational isolation within one systemd invocation.
 
