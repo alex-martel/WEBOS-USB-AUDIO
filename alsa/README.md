@@ -36,7 +36,9 @@ sh usb-audio.sh alsa-session restore --accept-audio-restarts
 
 If the controller reports incomplete restoration, select HDMI eARC in the LG menu if necessary and retain the recovery state for review.  An uncertain activation or restoration restart is never retried automatically.  The owner and reviewer should inspect both unit jobs, invocation IDs, current Sound Out, the native switch and the link target before a separate recovery decision.  A dangling link after reboot must be checked against the recorded session target before removal.  Leave unknown links or files alone.
 
-Do not intentionally swap devices during this milestone's playback session.  The controller detects changes in the observed USB identity and ends the session.  Another device can reuse the ALSA ID and index between checks.  Forced controller death can require manual recovery, and open PCMs are not revoked by a file change.  Check the [hardware plan](../docs/development/roadmap.md) before any failure injection.
+Disconnecting disarms compatibility while the session stays open and LG handles Sound Out.  Reconnect the same dongle to the same port.  Automatic reauthorization requires a matching USB serial and device IDs, the original ALSA card name, supported playback parameters and the same audio service invocation.  The numeric card index can change.  Devices without a usable serial stay disarmed after disconnect.  If LG opened USB before reauthorization, try reselecting it to reopen playback.
+
+The checks are periodic, so a replacement can reuse the ALSA identifiers before the controller detects the change.  Forced controller death can require manual recovery, and changing the gate applies to new PCM opens.  The hotplug path is pending owner validation.  Check the [hardware plan](../docs/development/roadmap.md) before testing replacement devices or service failure.
 
 ## Offline checks
 

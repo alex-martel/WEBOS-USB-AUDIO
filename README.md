@@ -330,7 +330,7 @@ Turned on over SSH, it's listed as turned on by **SSH**, and only `off` over SSH
 
 ## Native USB Audio Compatibility via ALSA
 
-On the C3, the experimental backend played directly to a USB headset that needs format conversion.  A development checkout has a standalone probe and a manual service session for owner-run testing.  The session allows idle USB and reports the first verified running PCM.  See the [C3 trial results, limits and recovery procedure](alsa/README.md).
+On the C3, the experimental backend played directly to a USB headset that needs format conversion.  A development checkout has a standalone probe and a manual service session for owner-run testing.  The session allows idle USB, reports the first verified running PCM and can reauthorize a matching dongle on the same port.  See the [C3 trial results, limits and recovery procedure](alsa/README.md).
 
 ## FAQ
 

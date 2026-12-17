@@ -46,10 +46,10 @@ class Config(unittest.TestCase):
             os.environ.pop(key, None)
         os.environ["ALSA_CONFIG_PATH"] = str(config)
 
-    def publish(self, kernel_id=CARD, kernel_index=INDEX, invocation=ID):
+    def publish(self, kernel_id=CARD, kernel_index=INDEX, invocation=ID, gate_index=INDEX):
         # Model the result of the hardware-only card_id lookup. Every other
         # function, including the optional loading hook, runs in real ALSA.
-        auth = generate("authorize", invocation)
+        auth = generate("authorize", invocation, CARD, gate_index)
         self.assertIn("{ @func card_id card $CARD }", auth)
         auth = auth.replace("{ @func card_id card $CARD }", '"' + kernel_id + '"')
         auth = auth.replace("{ @func card_inum card $CARD }", kernel_index)
@@ -125,7 +125,7 @@ class Config(unittest.TestCase):
         self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
 
     def test_missing_kernel_card_is_raw(self):
-        self.replace_auth(generate("authorize", ID))
+        self.replace_auth(generate("authorize", ID, CARD, INDEX))
         os.environ["INVOCATION_ID"] = ID
         self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
 
@@ -155,11 +155,25 @@ class Config(unittest.TestCase):
         self.publish()
         self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
 
+    def test_replug_moves_cached_numeric_gate(self):
+        os.environ["INVOCATION_ID"] = ID
+        self.publish()
+        self.assertEqual(self.mode("hw:2,0"), "asym")
+        self.replace_auth(generate("disarm"))
+        self.assertEqual(self.mode("hw:2,0"), "hw")
+        self.publish(kernel_index="7", gate_index="7")
+        self.assertEqual(self.mode("hw:2,0"), "hw")
+        self.assertEqual(self.mode("hw:7,0"), "asym")
+        self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
+        self.assertEqual(self.mode("hw:7,1"), "hw")
+
     def test_config_injection_and_invalid_values(self):
         for args in (("config", 'Bad.Card', INDEX, str(self.auth)),
                      ("config", CARD, "02", str(self.auth)),
                      ("config", CARD, INDEX, '/tmp/quoted"path'),
-                     ("authorize", "0" * 32), ("authorize", ID.upper()), ("authorize", "")):
+                     ("authorize", "0" * 32, CARD, INDEX),
+                     ("authorize", ID.upper(), CARD, INDEX), ("authorize", "", CARD, INDEX),
+                     ("authorize", ID, CARD, "02")):
             result = subprocess.run(["sh", SCRIPT, *args], capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0, args)
             self.assertEqual(result.stdout, b"", args)
@@ -191,6 +205,7 @@ Capture:
         (interface.parent / "idProduct").write_text("5678\n")
         (interface.parent / "busnum").write_text("1\n")
         (interface.parent / "devnum").write_text("3\n")
+        self.usb = interface.parent
         (sys / "bus/usb").mkdir(parents=True)
         (interface / "subsystem").symlink_to(sys / "bus/usb")
         (sys / "class/sound/card2").mkdir(parents=True)
@@ -210,7 +225,7 @@ test "$1 $2" = "-D hw:TestUSB,0"
 test -z "${LD_LIBRARY_PATH:-}"
 test "$(stat -c %a "$HOME")" = 700
 test "$(stat -c %a "$ALSA_CONFIG_PATH" "$HOME/auth.conf")" = "$(printf '600\n600')"
-grep -Fq "i$INVOCATION_ID {" "$HOME/auth.conf"
+grep -Fq "i$INVOCATION_ID." "$HOME/auth.conf"
 printf '%s\n' "$HOME"
 exit "$(cat "${0%/*}/result")"
 """)
@@ -243,6 +258,22 @@ exit "$(cat "${0%/*}/result")"
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not match the trial layout", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_endpoint_identity_and_connection_snapshot(self):
+        def endpoint():
+            return subprocess.check_output(["sh", SCRIPT, "endpoint", CARD, INDEX],
+                                           env=self.env, text=True)
+
+        self.assertEqual(endpoint().splitlines()[0], "")
+        (self.usb / "serial").write_text("unit123\n")
+        before = endpoint()
+        self.assertEqual(before.splitlines()[0], "1234:5678:unit123")
+        (self.usb / "devnum").write_text("4\n")
+        after = endpoint()
+        self.assertNotEqual(before, after)
+        self.assertEqual(before.splitlines()[0], after.splitlines()[0])
+        (self.usb / "serial").write_text("unit456\n")
+        self.assertEqual(endpoint().splitlines()[0], "1234:5678:unit456")
 
     def test_probe_sanitizes_stock_ssh_path(self):
         self.env["LD_LIBRARY_PATH"] = "/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib"

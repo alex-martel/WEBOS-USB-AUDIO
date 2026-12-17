@@ -8,6 +8,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - The experimental session preflight recognizes the reviewed LG C3 stock audio layout.
 - The experimental C3 preflight handles overlay-mounted libraries and the stock SSH library search path.
 - The experimental session allows idle USB playback and reports the first verified running PCM once.
+- The experimental session stays open after disconnect and can reauthorize a matching USB device on the same port.
 
 ## [1.3.0] - 2026-12-15
 

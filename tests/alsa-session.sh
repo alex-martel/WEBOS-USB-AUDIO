@@ -28,6 +28,9 @@ setup() {
     printf 'external_arc\n' > "$R/route"
     printf '1\n' > "$R/invocation"
     printf '1\n' > "$R/endpoint"
+    printf '2\n' > "$R/index"
+    printf '1234:5678:unit123\n' > "$R/endpoint-id"
+    printf '%s\n' "$R/sys/devices/trial/interface" > "$R/interface"
     : > "$R/trace"
     digest=$(sha256sum "$stock" | awk '{print $1}')
     # shellcheck source=alsa/session.sh
@@ -59,7 +62,14 @@ setup() {
             *) return 1 ;;
         esac
     }
-    alsa_endpoint() { cat "$R/endpoint"; printf '%s\n' "$R/sys/devices/trial/interface"; }
+    alsa_find_index() {
+        found=$(cat "$R/index")
+        case "$found" in [0-9]|[1-9][0-9]) printf '%s\n' "$found" ;; *) return 1 ;; esac
+    }
+    alsa_endpoint() {
+        [ "$(alsa_find_index)" = "${1:-$alsa_index}" ] && [ ! -f "$R/incompatible" ] || return 1
+        cat "$R/endpoint-id" "$R/endpoint" "$R/interface"
+    }
     alsa_idle_native() { [ "$(sound_get)" = external_arc ]; }
     sound_get() { cat "$R/route"; }
     is_usb() { [ "$1" = usb_speaker ]; }
@@ -68,7 +78,7 @@ setup() {
     sp_on() {
         record profile-on
         if [ "$case_name" = interrupted ]; then exit 130; fi
-        grep -q '^ i00000000000000000000000000000002 {' "$ALSA_SESSION/gate.conf" &&
+        grep -Fq 'i00000000000000000000000000000002."2" {' "$ALSA_SESSION/gate.conf" &&
             [ "$case_name" != profile-fails ]
     }
     sp_off() { record profile-off; }
@@ -126,6 +136,50 @@ run_case() {
         manual-route)
             alsa_monitor() { printf 'tv_speaker\n' > "$R/route"; }
             ;;
+        disconnect|reconnect|renumber|replacement|other-port|incompatible|ambiguous|serial-less|restart-detached)
+            if [ "$case_name" = serial-less ]; then printf '\n' > "$R/endpoint-id"; fi
+            samples=0
+            sleep() {
+                samples=$((samples + 1))
+                case "$samples" in
+                    1)
+                        : > "$R/index"
+                        printf 'external_arc\n' > "$R/route"
+                        ;;
+                    2)
+                        check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
+                        printf '2\n' > "$R/endpoint"
+                        case "$case_name" in
+                            disconnect) ;;
+                            renumber) printf '7\n' > "$R/index" ;;
+                            ambiguous) printf '2\n3\n' > "$R/index" ;;
+                            *) printf '2\n' > "$R/index" ;;
+                        esac
+                        case "$case_name" in
+                            replacement) printf '1234:5678:unit456\n' > "$R/endpoint-id" ;;
+                            other-port) printf '%s\n' "$R/sys/devices/other/interface" > "$R/interface" ;;
+                            incompatible) : > "$R/incompatible" ;;
+                            restart-detached) printf '3\n' > "$R/invocation" ;;
+                        esac
+                        ;;
+                    3)
+                        case "$case_name" in
+                            reconnect|renumber)
+                                index=$(cat "$R/index")
+                                check grep -Fq "i00000000000000000000000000000002.\"$index\" {" "$ALSA_SESSION/gate.conf"
+                                if [ "$case_name" = renumber ] && grep -Fq 'i00000000000000000000000000000002."2" {' "$ALSA_SESSION/gate.conf"; then
+                                    die "Old numeric card remained authorized."
+                                fi
+                                ;;
+                            *) check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf" ;;
+                        esac
+                        check test "$(sound_get)" = external_arc
+                        ;;
+                esac
+                if [ "$samples" -lt 4 ]; then printf '909.00 0.00\n'
+                else printf '910.00 0.00\n'; fi > "$R/proc/uptime"
+            }
+            ;;
         pcm-idle)
             samples=0
             sleep() {
@@ -176,9 +230,24 @@ run_case() {
             expected=$(printf '%s\n' "$trace_recovery" | awk '{print} $0=="rediscover" {print "monitor"}')
             check expect_trace "$expected"
             ;;
-        endpoint-changes|unexpected-restart|udev-fails)
+        unexpected-restart|udev-fails)
             check test "$rc" = 1
             check expect_trace "$trace_recovery"
+            ;;
+        endpoint-changes)
+            check test "$rc" = 0
+            check grep -Fq 'ALSA compatibility is disarmed.' "$R/output"
+            check expect_trace "$trace_recovery"
+            ;;
+        disconnect|reconnect|renumber|replacement|other-port|incompatible|ambiguous|serial-less|restart-detached)
+            if [ "$case_name" = restart-detached ]; then check test "$rc" = 1
+            else check test "$rc" = 0; fi
+            check test "$(grep -c 'ALSA compatibility is disarmed.' "$R/output")" = 1
+            case "$case_name" in
+                reconnect|renumber) check test "$(grep -c 'USB endpoint reauthorized' "$R/output")" = 1 ;;
+                *) if grep -q 'USB endpoint reauthorized' "$R/output"; then die "Unexpected reauthorization."; fi ;;
+            esac
+            check expect_trace "$(printf '%s\n' "$trace_recovery" | awk '$1!="handback"')"
             ;;
         pcm-idle)
             check test "$rc" = 0
@@ -257,6 +326,7 @@ activation-restart'
 }
 
 for test in success manual-route endpoint-changes unexpected-restart udev-fails profile-fails interrupted \
+    disconnect reconnect renumber replacement other-port incompatible ambiguous serial-less restart-detached \
     pcm-idle pcm-valid pcm-thread-owner pcm-wrong-owner pcm-bad-format pcm-bad-channels pcm-bad-rate \
     restart-fails restore-fails dangling user-config scope-changed; do
     (run_case "$test")

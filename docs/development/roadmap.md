@@ -4,14 +4,14 @@ Continue on `feat/alsa-native-compat` in [draft PR #2](https://github.com/alex-m
 
 ## Current review
 
-The manual service controller is experimental and available from a development checkout.  On the C3, the owner passed preflight, the standalone probe, audible native activation and automatic restoration with `4f8fd8c`.  The next trial should capture the one-time native PCM diagnostic, check remote volume, and observe restoration for flicker.  The owner runs all hardware-changing commands after independent review.
+The manual service controller is experimental and available from a development checkout.  Preserve `d3ba47e5b4c94c869c15f1a2bc051419a3631725` as the known-good hardware checkpoint.  The owner passed nine C3 functional tests on December 17, 2026, including native PCM verification, remote volume, idle and pause, both USB/eARC switches, and flicker-free Ctrl+C restoration.  The new hotplug path needs independent review and an owner-run trial.
 
 ## C3 validation order
 
 1. Record the tested commit and versions, select eARC, keep both output gains low and compare the standalone probe with the earlier TV result.  Verify PCM parameters from its verbose output.  Do not proceed if the probe, service preflight or existing root ALSA configuration is uncertain.
 2. Start and observe the foreground session with eARC selected and the original Nova 7P connected.  Verify both invocation IDs change once, the native flag is enabled only after authorization, and the targeted rediscovery touches the intended interface.  With audio playing, record PCM state, owner PID, access mode, rate and format.  Check audible playback, remote volume, Hearth and LG app foreground, eARC-to-USB switching and normal restoration.
 3. Confirm stock eARC audio, accepted remote input, absence of the owned link, the native flag off and no new compatibility hook after restoration.  Check stock native USB and copier independently.  Confirm unrelated playback and capture before any larger trial.
-4. After basic recovery passes, review separate tests for intermittent or idle USB, reconnect, card renumbering, a replacement with a reused ID, interrupted activation and an unexpected service restart.  Expect disconnect or replacement to end the experimental session.  Confirm no automatic reauthorization and effective handback if USB was selected.
+4. Verify the dongle exposes a usable USB serial before testing automatic reauthorization.  Disconnect during a session, check the gate is disarmed and observe LG fallback.  Reconnect to the same port, verify the fresh card index and gate, and check that neither service invocation changed.  Confirm manual Sound Out is preserved and reselect USB if LG opened it before reauthorization.  Review separate tests for a changed index, a replacement with a reused ALSA ID, another port, an incompatible endpoint and an unexpected service restart.  Expect unmatched devices to remain disarmed and an invocation change to end the session.
 5. Leave active-session power loss, uninstall/update during a trial and other TV models for later review.  The earlier reboot observation applies only with native USB already off.  There is no automatic boot activation.
 
 ## After hardware acceptance
