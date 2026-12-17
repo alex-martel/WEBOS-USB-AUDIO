@@ -4,7 +4,7 @@ Continue on `feat/alsa-native-compat` in [draft PR #2](https://github.com/alex-m
 
 ## Current review
 
-The manual service controller is experimental and available from a development checkout.  Review ownership of the link, atomic gate replacement, the native flag's RAM lifetime, single restart limits and safe routing.  Read-only diagnostics should establish the actual stock master and includes, the audio process mappings and environment, configuration search paths in the process namespace, both service dependency and rate-limit properties, command availability, and the target endpoint before the first service-changing trial.  The reviewed digest ties that review to the master file.  The owner runs all hardware-changing commands after independent review.
+The manual service controller is experimental and available from a development checkout.  Read-only C3 diagnostics established the stock config and include digests, loader, library identities, process environment and paired restart properties.  The next owner-run preflight needs the dongle to enumerate so the endpoint can be reviewed.  Then review ownership of the link, atomic gate replacement, the native flag's RAM lifetime, single restart limits and safe routing before the first service-changing trial.  The owner runs all hardware-changing commands after independent review.
 
 ## C3 validation order
 
@@ -17,3 +17,5 @@ The manual service controller is experimental and available from a development c
 ## After hardware acceptance
 
 Investigate other stock ALSA schemas and LG lifecycle layouts through capability checks, then integrate the session with the app and its owner model.  Keep Automatic behavior, stock Native LG, experimental Native LG with ALSA compatibility, and the Audio copier distinct.  Native modes use a single output.  The copier can play primary and USB outputs together.  Automatic selection should only choose a backend that needs a restart with prior explicit consent.  Keep session supervision and reboot recovery separate from future boot activation.
+
+For eventual boot support, reuse the app's asynchronous `50-usb-audio` startup hook and `apply` lifecycle where practical.  Avoid adding startup delays, parallel hooks, daemon-reloads or disruption to Hearth.

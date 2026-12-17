@@ -188,42 +188,117 @@ for test in success manual-route endpoint-changes unexpected-restart udev-fails 
     printf 'ok   %s\n' "$test"
 done
 (
+    case_name=c3_config
+    setup "$case_name"
+    mkdir -p "$R/etc/alsa/conf.d" "$R/usr/share/alsa/alsa.conf.d"
+    includes="$R/etc/alsa/conf.d"
+    targets="$R/usr/share/alsa/alsa.conf.d"
+    printf '# fixture for system PCM names\n' > "$R/etc/asound.conf"
+    printf '# fixture for PulseAudio PCM names\n' > "$targets/50-pulseaudio.conf"
+    printf '# fixture for the default PCM\n' > "$targets/99-pulseaudio-default.conf"
+    ln -s ../../../usr/share/alsa/alsa.conf.d/50-pulseaudio.conf "$includes/50-pulseaudio.conf"
+    ln -s ../../../usr/share/alsa/alsa.conf.d/99-pulseaudio-default.conf "$includes/99-pulseaudio-default.conf"
+    # Use made-up config contents while keeping the production profile matcher.
+    reviewed=$(sha256sum "$stock" "$R/etc/asound.conf" "$targets/50-pulseaudio.conf" \
+        "$targets/99-pulseaudio-default.conf" | awk '{printf "%s ", $1}')
+    alsa_reviewed_c3() { printf '%s\n' "$reviewed"; }
+    alsa_digest=$digest
+    check alsa_stock_matches
+    check alsa_config_clear
+    mkdir -p "$R/home/root/.config/alsa"
+    if alsa_config_clear; then die "XDG ALSA config accepted."; fi
+    rmdir "$R/home/root/.config/alsa"
+    ln -s nowhere "$includes/.unknown"
+    if alsa_config_clear; then die "Unknown dangling include accepted."; fi
+    rm "$includes/.unknown"
+    ln -s ../../../usr/share/alsa/alsa.conf.d/50-pulseaudio.conf "$includes/51-unknown.conf"
+    if alsa_config_clear; then die "Unreviewed include name accepted."; fi
+    rm "$includes/51-unknown.conf"
+    mkdir -p "$R/usr/etc/alsa/conf.d"
+    ln -s "$targets/50-pulseaudio.conf" "$R/usr/etc/alsa/conf.d/50-pulseaudio.conf"
+    if alsa_config_clear; then die "Duplicate reviewed include accepted."; fi
+    rm "$R/usr/etc/alsa/conf.d/50-pulseaudio.conf"
+    rm "$includes/50-pulseaudio.conf"
+    if alsa_config_clear; then die "Incomplete reviewed include set accepted."; fi
+    cp "$targets/50-pulseaudio.conf" "$R/alternate.conf"
+    ln -s "$R/alternate.conf" "$includes/50-pulseaudio.conf"
+    if alsa_config_clear; then die "Unexpected include target accepted."; fi
+    rm "$includes/50-pulseaudio.conf"
+    ln -s "$targets/50-pulseaudio.conf" "$includes/50-pulseaudio.conf"
+    check alsa_config_clear
+    printf '# modified fixture\n' >> "$targets/50-pulseaudio.conf"
+    if alsa_config_clear; then die "Modified PulseAudio include accepted."; fi
+    cp "$R/alternate.conf" "$targets/50-pulseaudio.conf"
+    printf '# modified fixture\n' >> "$R/etc/asound.conf"
+    if alsa_config_clear; then die "Modified system config accepted."; fi
+)
+passed=$((passed + 1))
+printf 'ok   c3_config\n'
+(
     case_name=stock_runtime
     setup "$case_name"
     # Restore the real inspection functions for paths and systemd responses.
     # shellcheck source=alsa/session.sh
     . "$HERE/alsa/session.sh"
     AUDIOD="$R/usr/sbin/audiod"
-    mkdir -p "$R/usr/sbin" "$R/usr/lib" "$R/proc/101" "$R/proc/102"
+    mkdir -p "$R/usr/sbin" "$R/usr/bin" "$R/lib" "$R/usr/lib" "$R/proc/101" "$R/proc/102"
     lib="$R/usr/lib/libasound.so.2.0.0"
     : > "$lib"
-    : > "$R$alsa_preload"
+    : > "$R/usr/lib/libsystrim.so.3.0.0"
     : > "$alsa_exe"
     : > "$AUDIOD"
+    : > "$R/usr/bin/aplay"
+    chmod +x "$R/usr/bin/aplay"
+    ln -s libsystrim.so.3.0.0 "$R$alsa_preload"
     ln -s libasound.so.2.0.0 "$R/usr/lib/libasound.so.2"
+    ln "$lib" "$R/lib/libasound.so.2.0.0"
+    ln -s libasound.so.2.0.0 "$R/lib/libasound.so.2"
+    cat > "$R/usr/lib/ld-linux.so.3" <<'EOF_LOADER'
+#!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = --list ] || exit 1
+printf 'libasound.so.2 => /lib/libasound.so.2 (0x123)\n'
+EOF_LOADER
+    chmod +x "$R/usr/lib/ld-linux.so.3"
+    ln -s ../usr/lib/ld-linux.so.3 "$R/lib/ld-linux.so.3"
     ln -s "$alsa_exe" "$R/proc/101/exe"
     ln -s "$AUDIOD" "$R/proc/102/exe"
     ln -s / "$R/proc/101/root"
     printf 'Uid:\t0\t0\t0\t0\n' > "$R/proc/101/status"
     printf '/usr/sbin/audiooutputd\000' > "$R/proc/101/cmdline"
-    printf 'INVOCATION_ID=%032d\000HOME=/home/root\000LD_PRELOAD=%s\000' 1 "$alsa_preload" > "$R/proc/101/environ"
+    printf 'INVOCATION_ID=%032d\000HOME=/home/root\000LD_PRELOAD=%s\000LD_LIBRARY_PATH=%s\000' \
+        1 /usr/lib/libsystrim.so.3 /mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib > "$R/proc/101/environ"
     printf '101 (audiooutputd) S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 123\n' > "$R/proc/101/stat"
     printf 'boot\n' > "$R/proc/sys/kernel/random/boot_id"
-    printf '100-200 r-xp 00000000 00:00 100 %s\n' "$lib" "$R$alsa_preload" > "$R/proc/101/maps"
+    map_line() {
+        python3 -c 'import os, sys
+s = os.stat(sys.argv[1])
+print("100-200 r-xp 00000000 %02x:%02x %d %s" %
+      (os.major(s.st_dev), os.minor(s.st_dev), s.st_ino, sys.argv[2]))' "$R$1" "$1"
+    }
+    {
+        map_line /usr/lib/libasound.so.2.0.0
+        map_line /usr/lib/libsystrim.so.3.0.0
+        map_line /usr/lib/ld-linux.so.3
+    } > "$R/proc/101/maps"
     alsa_ctl() {
         unit=$2
         case "$3:$4:${5:-}" in
             --all:-p:FragmentPath)
-                printf 'FragmentPath=/usr/lib/systemd/system/%s\n' "$unit"
-                printf 'DropInPaths=\nNeedDaemonReload=no\nBoundBy=\nConsistsOf=\nPropagatesStopTo=\n'
-                if [ "$unit" = audiod.service ]; then printf 'RequiredBy=\n'
+                printf 'FragmentPath=%s/%s\n' "${unit_dir:-/etc/systemd/system}" "$unit"
+                printf 'DropInPaths=%s\nNeedDaemonReload=no\nBoundBy=\nConsistsOf=\nPropagatesStopTo=\n' "${drop_in:-}"
+                printf 'ExecStartPre=%s\n' "${start_pre:-}"
+                if [ "$unit" = audiod.service ]; then printf 'RequiredBy=\nRequires=%s\n' "${requires:-audiooutputd.service}"
                 else printf 'RequiredBy=%s\n' "${required_by:-audiod.service}"; fi
                 ;;
             -p:Type:--value) printf 'simple\n' ;;
             -p:Restart:--value) printf 'on-failure\n' ;;
             -p:Environment:--value) printf 'LD_PRELOAD=%s\n' "$alsa_preload" ;;
             -p:ExecStart:--value)
-                printf '{ path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd ; ignore_errors=no ; pid=101 ; status=0/0 }\n'
+                if [ "$unit" = audiod.service ]; then
+                    printf '{ path=/usr/sbin/audiod ; argv[]=/usr/sbin/audiod %s ; ignore_errors=no ; pid=102 ; status=0/0 }\n' "${audiod_args:--d}"
+                else
+                    printf '{ path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd ; ignore_errors=no ; pid=101 ; status=0/0 }\n'
+                fi
                 ;;
             -p:MainPID:--value) printf '101\n' ;;
             -p:InvocationID:--value) printf '%032d\n' 1 ;;
@@ -244,9 +319,33 @@ done
     clock() { printf '13000000\n'; }
     check alsa_scope
     check alsa_quiet
-    check test "$(alsa_running)" = "$(printf '101 %032d 123 boot %032d' 1 2)"
+    alsa_old=$(alsa_running)
+    check test "$alsa_old" = "$(printf '101 %032d 123 boot %032d' 1 2)"
+    PATH="$R/usr/bin:$PATH"
+    timeout() { shift; "$@"; }
+    check alsa_player_matches
+    rm "$R/lib/libasound.so.2.0.0"
+    : > "$R/lib/libasound.so.2.0.0"
+    if alsa_player_matches; then die "Player with a different libasound inode accepted."; fi
+    cp "$R/proc/101/maps" "$R/original"
+    awk 'NR == 1 {$4="ff:ff"} {print}' "$R/original" > "$R/proc/101/maps"
+    if alsa_running; then die "Different mapped library device accepted."; fi
+    awk 'NR == 1 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
+    if alsa_running; then die "Different mapped library inode accepted."; fi
+    awk 'NR == 3 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
+    if alsa_player_matches; then die "Different mapped loader inode accepted."; fi
+    cp "$R/original" "$R/proc/101/maps"
+    if unit_dir=/run/systemd/system alsa_scope; then die "Unexpected unit directory accepted."; fi
+    if drop_in=override.conf alsa_scope; then die "Unit drop-in accepted."; fi
+    if start_pre=unexpected alsa_scope; then die "Unexpected unit startup command accepted."; fi
+    if audiod_args=--unknown alsa_scope; then die "Modified audiod command accepted."; fi
+    if requires=unrelated.service alsa_scope; then die "Missing audiod dependency accepted."; fi
     if required_by='audiod.service unrelated.service' alsa_scope; then die "Unexpected restart dependency accepted."; fi
     if burst=2 alsa_quiet; then die "Unsafe systemd rate limit accepted."; fi
+    cp "$R/proc/101/environ" "$R/env"
+    printf 'LD_LIBRARY_PATH=/unexpected\000' >> "$R/proc/101/environ"
+    if alsa_running; then die "Unexpected library path accepted."; fi
+    cp "$R/env" "$R/proc/101/environ"
     printf 'ALSA_CONFIG_PATH=/unknown\000' >> "$R/proc/101/environ"
     if alsa_running; then die "Unknown process ALSA config accepted."; fi
 )

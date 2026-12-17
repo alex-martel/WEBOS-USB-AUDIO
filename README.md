@@ -330,7 +330,7 @@ Turned on over SSH, it's listed as turned on by **SSH**, and only `off` over SSH
 
 ## Native USB Audio Compatibility via ALSA
 
-The experimental backend aims to let LG play directly to USB devices that need format conversion.  A development checkout has a standalone probe and a manual service session for owner-run testing.  See the C3 trial results, current limits and recovery procedure in [Native USB Audio Compatibility via ALSA](alsa/README.md).
+The experimental backend aims to let LG play directly to USB devices that need format conversion.  A development checkout has a standalone probe and a manual service session for owner-run testing.  The preflight recognizes the C3's reviewed stock ALSA files and system library layout.  See the [trial results, limits and recovery procedure](alsa/README.md).
 
 ## FAQ
 

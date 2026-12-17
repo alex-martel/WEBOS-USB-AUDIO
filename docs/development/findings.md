@@ -8,6 +8,12 @@ An independent audiooutputd restart invalidated the old invocation.  Rediscovery
 
 The interposer's hardware checkpoint at `948a4b4` was separate.  Its endpoint rules, paired restart consent, scope checks, safe volume handback and targeted rediscovery informed this controller.  The old launch overrides, custom loader and binaries were specific to the interposer.  Its manager reload independently caused flicker with Hearth foreground.  The reviewed interposer head `4d4b319` has no hardware result.
 
+## C3 preflight diagnostics
+
+The owner and reviewer examined the stock C3 read-only after `98422fa`.  The stock glibc loader could list `aplay` dependencies.  Its `/lib` libasound alias and the audio service's `/usr/lib` alias resolved to the same filesystem device and inode.  The controller now compares loader and library identities with the daemon maps and accepts the observed BSP search path.  Both service units were under `/etc/systemd/system`, with the expected restart dependency, empty drop-ins and no reload pending.
+
+The reviewed master reads LG's system ALSA file and two stock PulseAudio include symlinks ahead of the root user's configuration.  The three files leave `pcm.hw` and `pcm.plughw` alone.  The C3 profile checks their exact digests and include targets.  The master-only path remains available for reviewed layouts with empty optional config locations.  The profile does not infer trust from read-only mounts.  Endpoint checks and the complete preflight on the corrected controller are pending.  The USB dongle did not enumerate in this diagnostic session, which did not exercise conversion.
+
 ## Why the authorization changed
 
 - **Earlier result, offline and source evidence.** The optional ALSA hook was consumed on first eligible lookup.  A lookup before publication stayed raw, and deleting the file after successful loading did not revoke the cached definition.  Hook-loaded paths did not give ALSA's top-level configuration cache a file to watch.  The original invocation gate still isolated a newly started service.

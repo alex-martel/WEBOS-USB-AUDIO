@@ -5,6 +5,7 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 ## [Sin publicar]
 
 - Se añadieron una prueba para desarrolladores y una sesión manual experimental para reproducir audio USB nativo con conversión de formato mediante ALSA.
+- La comprobación previa de la sesión experimental reconoce la configuración de sonido de fábrica revisada del LG C3.
 
 ## [1.3.0] - 2026-12-15
 
