@@ -311,18 +311,10 @@ alsa_idle_native() {
     [ "$(sound_get)" = "$alsa_previous" ]
 }
 
-alsa_find_index() (
-    entries=$(usb_card_entries) || return 1
-    found=''
-    for number in $(printf '%s\n' "$entries" | awk '{print $1}'); do
-        for pcm in "$ASOUND/card$number"/pcm*p; do
-            if [ ! -d "$pcm" ]; then continue; fi
-            [ -z "$found" ] || return 1
-            found=$number
-        done
-    done
-    case "$found" in [0-9]|[1-9][0-9]) printf '%s\n' "$found" ;; *) return 1 ;; esac
-)
+alsa_find_index() {
+    usb_playback_entries | awk 'NR == 1 { card=$1 }
+        END { if (NR != 1 || card !~ /^([0-9]|[1-9][0-9])$/) exit 1; print card }'
+}
 
 alsa_endpoint() {
     [ "$(alsa_find_index)" = "$alsa_index" ] &&

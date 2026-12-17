@@ -737,6 +737,29 @@ test_unplug_restores() {
     check "previous output back" is "$(sound)" tv_speaker_external_arc
     check "logged" grep -q 'sound-restored tv_speaker -> tv_speaker_external_arc' "$(DATA)/log"
 }
+test_usb_playback_with_capture_only() {
+    run on
+    plug
+    mkdir -p "$UA_ROOT/proc/asound/card3/pcm0c/sub0"
+    printf 'Capture:\n  Format: S16_LE\n' > "$UA_ROOT/proc/asound/card3/stream0"
+    printf ' 3 [Input         ]: USB-Audio - USB Microphone\n' > "$T/input-card"
+    cat "$T/input-card" "$FIX/cards-usb" > "$UA_ROOT/proc/asound/cards"
+    json
+    check "selects playback when the microphone appears first" is "$(field device.card)" '"2"'
+
+    unplug
+    cat "$T/input-card" >> "$UA_ROOT/proc/asound/cards"
+    printf 'tv_speaker\n' > "$UA_ROOT/.sound"
+    printf '40\n' > "$UA_ROOT/.tv-volume"
+    : > "$UA_ROOT/.tv-muted"
+    run sound-event usb_speaker tv_speaker
+    check "remaining microphone does not block handback" is "$(sound)" tv_speaker_external_arc
+    check "volume is capped" is "$(cat "$UA_ROOT/.tv-volume")" 10
+    check "mute is preserved" test -f "$UA_ROOT/.tv-muted"
+    check "last output is preserved" is "$(cat "$(DATA)/prev-output")" tv_speaker_external_arc
+    json
+    check "no playback device is present" is "$(field device.present)" false
+}
 test_unplug_lg_right() {
     run on
     unplug; echo tv_speaker_external_arc > "$UA_ROOT/.sound"
@@ -1741,6 +1764,45 @@ alsa_profile_mount() {
     if [ "$1" = bound ]; then "$UA_MOUNT" -o bind "$profile_ram" "$profile_dst"; fi
 }
 
+test_alsa_armed_report() {
+    alsa_profile_fixture
+    alsa_profile_mount bound
+    plug
+    sed 's/S16_LE/S24_3LE/g' "$FIX/stream0-usb" > "$UA_ROOT/proc/asound/card2/stream0"
+    printf 'true\n' > "$UA_ROOT/.sp-state"
+    _session="$UA_ROOT/tmp/ua-alsa/session"
+    mkdir -p "$UA_ROOT/home/root"
+    mkdir -p "$_session"
+    chmod 700 "$UA_ROOT/tmp/ua-alsa" "$_session"
+    _override="$_session/override.$profile_nonce.conf"
+    _output_id=11111111111111111111111111111111
+    _pair_id=22222222222222222222222222222222
+    sh "$ROOT/alsa/compat.sh" config A7P "$_session/gate.conf" > "$_override"
+    sh "$ROOT/alsa/compat.sh" authorize "$_output_id" A7P auto > "$_session/gate.conf"
+    printf 'A7P %s %s auto\n' "$_output_id" "$_pair_id" > "$_session/armed"
+    chmod 600 "$_override" "$_session/gate.conf" "$_session/armed"
+    ln -s "$_override" "$UA_ROOT/home/root/.asoundrc"
+    cat > "$T/bin/systemctl" <<'EOF'
+#!/bin/sh
+case "$1:$2" in
+    show:audiooutputd.service) printf 'MainPID=101\nInvocationID=11111111111111111111111111111111\n' ;;
+    show:audiod.service) printf 'MainPID=102\nInvocationID=22222222222222222222222222222222\n' ;;
+    *) exit 1 ;;
+esac
+printf 'ActiveState=active\n'
+EOF
+    chmod +x "$T/bin/systemctl"
+    run report
+    check "compatibility armed" has "ALSA compatibility: armed"
+    check "no stock silence warning" lacks "so it stays silent there"
+    check "nonce-tagged bind recognized" has "copy mounted: yes"
+    check "native flag attributed to the copy" has "Live: true  LG's: false"
+    rm "$_session/armed"
+    run status
+    check "recovery state shown" has "ALSA compatibility: recovery-needed"
+    check "stock warning is retained when unarmed" has "so it stays silent there"
+}
+
 alsa_profile_finish_after_reboot() {
     printf '00000000-0000-0000-0000-000000000002\n' > "$UA_ROOT/proc/sys/kernel/random/boot_id"
     run off --accept-audio-restarts
@@ -1844,6 +1906,8 @@ t alsa_session_guards_native_and_copy test_alsa_session_guards_native_and_copy
 t alsa_app_command_guards test_alsa_app_command_guards
 t alsa_native_passthrough test_alsa_native_passthrough
 t alsa_ambiguous_playback test_alsa_ambiguous_playback
+t usb_playback_with_capture_only test_usb_playback_with_capture_only
+t alsa_armed_report test_alsa_armed_report
 for c in alsa_profile_activation_conflict alsa_profile_ram_only alsa_profile_before_rescan \
     alsa_profile_rescan_failure alsa_profile_flag_still_enabled alsa_profile_foreign_mount alsa_profile_other_owner; do
     t "$c" "test_$c"

@@ -366,7 +366,7 @@ stock_get() {
     if [ "$MODE" = profile ]; then
         # With the copy mounted, LG's own value is the one under it: off,
         # since "on" stops when LG turns it on
-        if sp_mounted || { alsa_recovery_pending && alsa_app_profile_mounted; }; then STOCK=''; return 0; fi
+        if sp_profile_copy_mounted; then STOCK=''; return 0; fi
         _sl=$LIVE
         sp_live || return 1
         STOCK=$LIVE LIVE=$_sl
@@ -537,18 +537,23 @@ note_prev() {
 
 # ------------------------------------------------------------- the device
 
-usb_card_entries() {
-    awk '/USB-Audio/ && $1 ~ /^[0-9]+$/ { n=$1; sub(/.*USB-Audio - /, ""); print n, $0 }' "$ASOUND/cards"
+usb_playback_entries() {
+    awk '/USB-Audio/ && $1 ~ /^[0-9]+$/ { n=$1; sub(/.*USB-Audio - /, ""); print n, $0 }' "$ASOUND/cards" |
+        while read -r card name; do
+            for pcm in "$ASOUND/card$card"/pcm*p; do
+                if [ -d "$pcm" ]; then printf '%s %s\n' "$card" "$name"; fi
+            done
+        done
 }
 
-# DEV_CARD, DEV_NAME, DEV_CH, DEV_RATES, DEV_PLAYING for the first USB card,
+# DEV_CARD, DEV_NAME, DEV_CH, DEV_RATES, DEV_PLAYING for the first USB playback card,
 # and DEV_FORMATS (its playback formats) with DEV_S16 (1: it takes 16-bit).
 # LG's own USB output only ever sends 16-bit (S16_LE), so a device without
 # it, like a DAC that only takes 24 or 32 bits, stays silent there.
 device() {
     DEV_CARD='' DEV_NAME='' DEV_CH='' DEV_RATES='' DEV_PLAYING='' DEV_FORMATS='' DEV_S16=''
     [ -f "$ASOUND/cards" ] || return 1
-    _dv=$(usb_card_entries | awk 'NR == 1')
+    _dv=$(usb_playback_entries | awk 'NR == 1')
     [ -n "$_dv" ] || return 1
     DEV_CARD=${_dv%% *}
     DEV_NAME=${_dv#* }
@@ -647,6 +652,9 @@ alsa_load() {
 alsa_app_profile_mounted() (
     alsa_load && alsa_app_read && sp_mounted "$SP_SRC-$app_nonce"
 )
+sp_profile_copy_mounted() {
+    sp_mounted || { alsa_recovery_pending && alsa_app_profile_mounted; }
+}
 alsa_status() (
     if ! alsa_recovery_pending; then say disabled
     elif alsa_load; then alsa_app_status
@@ -2087,7 +2095,8 @@ status_json() {
 
 status_text() {
     gather
-    say "ALSA compatibility: $(alsa_status)"
+    _alsa=$(alsa_status)
+    say "ALSA compatibility: $_alsa"
     case "$STATE" in
         on) say "USB sound: On" ;;
         off) say "USB sound: Off" ;;
@@ -2105,7 +2114,7 @@ status_text() {
     if [ -n "$DEV_NAME" ]; then
         _pl=''; [ -n "$DEV_PLAYING" ] && _pl=', playing'
         say "USB device: $DEV_NAME (card $DEV_CARD, $DEV_CH channels, $DEV_RATES Hz$_pl)"
-        if [ -z "$DEV_S16" ]; then
+        if [ -z "$DEV_S16" ] && [ "$_alsa" != armed ]; then
             say "  It doesn't take 16-bit sound ($DEV_FORMATS), and LG's USB output only sends 16-bit, so it stays silent there."
             copying || say "  Speakers + USB plays to it: sh usb-audio.sh output copy"
         fi
@@ -2135,7 +2144,7 @@ report() {
     status_text
     say ""
     if [ "$MODE" = profile ]; then
-        say "Switch: systemprofile audioRenderer (webOS 26)  copy mounted: $(sp_mounted && echo yes || echo no)"
+        say "Switch: systemprofile audioRenderer (webOS 26)  copy mounted: $(sp_profile_copy_mounted && echo yes || echo no)"
         say "Live: $(jb "$LIVE")  LG's: $(jb "$STOCK")"
     else
         say "Live list: $(lines "$LIVE" | tr '\n' ' ')"
