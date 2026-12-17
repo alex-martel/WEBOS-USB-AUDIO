@@ -46,12 +46,19 @@ class Config(unittest.TestCase):
             os.environ.pop(key, None)
         os.environ["ALSA_CONFIG_PATH"] = str(config)
 
-    def publish(self, kernel_id=CARD):
+    def publish(self, kernel_id=CARD, kernel_index=INDEX, invocation=ID):
         # Model the result of the hardware-only card_id lookup. Every other
         # function, including the optional loading hook, runs in real ALSA.
-        auth = generate("authorize", ID)
+        auth = generate("authorize", invocation)
         self.assertIn("{ @func card_id card $CARD }", auth)
-        self.auth.write_text(auth.replace("{ @func card_id card $CARD }", '"' + kernel_id + '"'))
+        auth = auth.replace("{ @func card_id card $CARD }", '"' + kernel_id + '"')
+        auth = auth.replace("{ @func card_inum card $CARD }", kernel_index)
+        self.replace_auth(auth)
+
+    def replace_auth(self, contents):
+        staged = self.auth.with_suffix(".tmp")
+        staged.write_text(contents)
+        staged.replace(self.auth)
 
     def resolve(self, name, fields):
         self.assertGreaterEqual(ALSA.snd_config_update(), 0)
@@ -112,21 +119,41 @@ class Config(unittest.TestCase):
         os.environ["INVOCATION_ID"] = ID
         self.assertEqual(self.raw("hw:2,0"), ("hw", "2", 0, -1))
 
-    def test_optional_hook_and_cache(self):
+    def test_moved_named_card_is_raw(self):
+        self.publish(kernel_index="4")
         os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+
+    def test_missing_kernel_card_is_raw(self):
+        self.replace_auth(generate("authorize", ID))
+        os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+
+    def test_authorization_is_reread_in_same_process(self):
+        os.environ["INVOCATION_ID"] = ID
+        self.replace_auth(generate("disarm"))
         self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
         self.publish()
+        self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
+        self.assertEqual(self.mode("hw:2,0"), "asym")
+        self.publish(invocation=OTHER_ID)
         self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
-        self.assertEqual(self.mode("hw:2,0"), "asym")
-        self.auth.unlink()
-        self.assertEqual(self.mode("hw:2,0"), "asym")
-        ALSA.snd_config_update_free_global()
-        self.assertEqual(self.mode("hw:2,0"), "hw")
+        os.environ["INVOCATION_ID"] = OTHER_ID
+        self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
+        self.replace_auth(generate("disarm"))
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
 
-    def test_malformed_auth_does_not_authorize(self):
+    def test_bad_file_falls_back_after_successful_authorization(self):
         os.environ["INVOCATION_ID"] = ID
-        self.auth.write_text("invalid {")
+        self.publish()
+        self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
+        # Even a valid authorization followed by bad syntax must fail raw.
+        self.replace_auth(self.auth.read_text() + "broken {")
         self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+        self.auth.unlink()
+        self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
+        self.publish()
+        self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
 
     def test_config_injection_and_invalid_values(self):
         for args in (("config", 'Bad.Card', INDEX, str(self.auth)),
@@ -162,6 +189,8 @@ Capture:
         (interface / "uevent").write_text("DEVTYPE=usb_interface\n")
         (interface.parent / "idVendor").write_text("1234\n")
         (interface.parent / "idProduct").write_text("5678\n")
+        (interface.parent / "busnum").write_text("1\n")
+        (interface.parent / "devnum").write_text("3\n")
         (sys / "bus/usb").mkdir(parents=True)
         (interface / "subsystem").symlink_to(sys / "bus/usb")
         (sys / "class/sound/card2").mkdir(parents=True)
@@ -187,6 +216,8 @@ exit "${PROBE_RESULT:-0}"
         player.chmod(0o755)
         self.env = dict(os.environ, UA_ROOT=str(self.root),
                         PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
+        self.env.pop("LD_PRELOAD", None)
+        self.env.pop("LD_LIBRARY_PATH", None)
 
     def probe(self, expected_exit=0):
         return subprocess.run(["sh", SCRIPT, "probe", CARD, INDEX],
@@ -206,6 +237,13 @@ exit "${PROBE_RESULT:-0}"
         result = self.probe()
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not match the trial layout", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_probe_requires_unmodified_loader_environment(self):
+        self.env["LD_LIBRARY_PATH"] = str(self.root / "override")
+        result = self.probe()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unmodified loader environment", result.stderr)
         self.assertEqual(result.stdout, "")
 
 

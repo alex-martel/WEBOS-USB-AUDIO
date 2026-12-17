@@ -1,5 +1,5 @@
 #!/bin/sh
-# Developer-only ALSA configuration and one-shot playback probe.
+# Native USB ALSA configuration and one-shot playback probe.
 set -eu
 export LC_ALL=C
 
@@ -37,12 +37,34 @@ override() {
     for key in "$1" "$2"; do
         cat <<CONFIG
 ua_alsa.candidate."$key".d0 {
-    @hooks [ { func load files [ "$3" ] errors false } ]
+    @args [ CARD SUBDEV ]
+    @args.CARD { type string }
+    @args.SUBDEV { type integer }
+    @func refer
+    file "$3"
+    name {
+        @func concat
+        strings [
+            "ua_alsa_gate.i"
+            { @func getenv vars [ INVOCATION_ID ] default "none" }
+            ":CARD=" \$CARD ",SUBDEV=" \$SUBDEV
+        ]
+    }
+    default {
+        type hw
+        card \$CARD
+        device 0
+        subdevice \$SUBDEV
+        hint {
+            show { @func refer name defaults.namehint.extended }
+            description "Direct hardware device without any conversions"
+        }
+    }
 }
 CONFIG
     done
     cat <<CONFIG
-ua_alsa.valid."$1" {
+ua_alsa.valid."$1".n$2 {
     @args [ SUBDEV ]
     @args.SUBDEV { type integer }
     type asym
@@ -80,8 +102,7 @@ pcm.!hw {
     name {
         @func concat
         strings [
-            "ua_alsa.candidate." $CARD ".d" $DEV ".i"
-            { @func getenv vars [ INVOCATION_ID ] default "none" }
+            "ua_alsa.candidate." $CARD ".d" $DEV
             ":CARD=" $CARD ",SUBDEV=" $SUBDEV
         ]
     }
@@ -99,11 +120,13 @@ pcm.!hw {
 CONFIG
 }
 
-# The kernel card ID must still match after choosing a candidate.
+# Replace the whole authorization subtree each time ALSA reads the file.
+# The outer refer supplies stock hw when evaluation of the candidate fails.
 authorize() {
     invocation "$1" || fail "Invalid invocation ID."
     cat <<CONFIG
-i$1 {
+!ua_alsa_gate {
+ i$1 {
     @args [ CARD SUBDEV ]
     @args.CARD { type string }
     @args.SUBDEV { type integer }
@@ -111,13 +134,17 @@ i$1 {
     name {
         @func concat
         strings [
-            "ua_alsa.valid." { @func card_id card \$CARD } ":SUBDEV=" \$SUBDEV
+            "ua_alsa.valid." { @func card_id card \$CARD }
+            ".n" { @func card_inum card \$CARD } ":SUBDEV=" \$SUBDEV
         ]
     }
     default { type hw card \$CARD device 0 subdevice \$SUBDEV }
+ }
 }
 CONFIG
 }
+
+disarm() { printf '%s\n' '!ua_alsa_gate {}'; }
 
 # Only exercise the playback layout observed in the trial.
 endpoint() (
@@ -140,7 +167,7 @@ endpoint() (
         END { exit !(altsets == 1 && formats == 1 && format && channels == 1 && stereo && rates == 1 && rate) }
     ' "$card/stream0" || return 1
     stat -c '%d:%i' "$card" "$path" || return 1
-    cat "$path/../idVendor" "$path/../idProduct" || return 1
+    cat "$path/../idVendor" "$path/../idProduct" "$path/../busnum" "$path/../devnum" || return 1
     if [ -r "$path/../serial" ]; then cat "$path/../serial" || return 1; fi
     printf '%s\n' "$path"
 )
@@ -150,6 +177,7 @@ endpoint() (
 probe() (
     if ! card_name "$1" || ! card_index "$2"; then fail "Invalid card or index."; fi
     if ! config_path "$STOCK" || [ ! -r "$STOCK" ]; then fail "Stock ALSA config is unavailable."; fi
+    [ -z "${LD_PRELOAD:-}${LD_LIBRARY_PATH:-}" ] || fail "Run the probe from an unmodified loader environment."
     before=$(endpoint "$1" "$2") || fail "USB playback endpoint does not match the trial layout."
     id=$(tr -d '-' < "$ROOT/proc/sys/kernel/random/uuid")
     invocation "$id" || fail "Could not get a fresh invocation ID."
@@ -164,7 +192,8 @@ probe() (
     authorize "$id" > "$dir/auth.conf"
     [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed before playback."
     status=0
-    HOME=$dir XDG_CONFIG_HOME=$dir ALSA_CONFIG_PATH=$dir/probe.conf INVOCATION_ID=$id \
+    HOME=$dir XDG_CONFIG_HOME=$dir \
+        ALSA_CONFIG_DIR=${STOCK%/*} ALSA_CONFIG_PATH=$dir/probe.conf INVOCATION_ID=$id \
         timeout 5 aplay -D "hw:$1,0" -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero || status=$?
     [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed during playback."
     exit "$status"
@@ -173,6 +202,11 @@ probe() (
 case "$#:${1:-}" in
     4:config) override "$2" "$3" "$4" ;;
     2:authorize) authorize "$2" ;;
+    1:disarm) disarm ;;
+    3:endpoint)
+        if ! card_name "$2" || ! card_index "$3"; then fail "Invalid card or index."; fi
+        endpoint "$2" "$3"
+        ;;
     3:probe) probe "$2" "$3" ;;
-    *) fail "Usage: compat.sh config CARD INDEX AUTH_FILE | authorize INVOCATION_ID | probe CARD INDEX" ;;
+    *) fail "Usage: compat.sh config CARD INDEX AUTH_FILE | authorize INVOCATION_ID | disarm | probe CARD INDEX" ;;
 esac
