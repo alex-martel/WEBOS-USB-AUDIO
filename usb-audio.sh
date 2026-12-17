@@ -116,6 +116,8 @@ KEEP_BACKUPS="${UA_KEEP_BACKUPS:-3}"
 HOOK="$R/var/lib/webosbrew/init.d/50-usb-audio"
 # Per-start files, in RAM, in a folder only root can write
 RUN="$R/tmp/usb-audio"
+# Manual ALSA experiments use a separate per-boot session.
+ALSA_SESSION="$R/run/ua-alsa-session"
 # Updating this app: the last check, the install's state and log
 UPD="$RUN/self-update"
 RELEASES="${UA_RELEASE_BASE:-https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/releases}"
@@ -2069,6 +2071,14 @@ case "$_owner" in *[!A-Za-z0-9._-]*) die "That isn't an app id: $_owner" ;; esac
 
 mode
 
+case "${1:-}" in
+    on|off|use|apply|output|set)
+        if [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then
+            die "Restore the experimental ALSA session before changing USB Audio settings."
+        fi
+        ;;
+esac
+
 case "${1:-status}" in
     status) if [ "${2:-}" = --json ]; then status_json; else status_text; fi ;;
     check) if [ "${2:-}" = --json ]; then status_json; else cmd_check; fi ;;
@@ -2093,5 +2103,12 @@ case "${1:-status}" in
     update-status) update_status ;;
     changes) changes "${2:-}" ;;
     version) say "$VERSION" ;;
+    alsa-session)
+        [ -f "$HERE/alsa/session.sh" ] || die "The experimental controller requires a development checkout."
+        # shellcheck source=alsa/session.sh
+        . "$HERE/alsa/session.sh"
+        shift
+        cmd_alsa_session "$@"
+        ;;
     *) die "Usage: sh usb-audio.sh status|check|on|off|use|test|report|apply|output|feeds|find-feed|measure|volume|set|update-check|update-install|update-status|changes|version" ;;
 esac

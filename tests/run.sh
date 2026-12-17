@@ -1602,6 +1602,18 @@ test_copy_never_killall() {
     check "no killall" eval "! grep -n 'killall' '$ROOT/usb-audio.sh'"
 }
 
+test_alsa_session_guards_native_and_copy() {
+    mkdir -p "$UA_ROOT/run/ua-alsa-session"
+    run on
+    check "native on refused" is "$RC" 1
+    run output copy
+    check "copy output refused" is "$RC" 1
+    run off
+    check "ordinary off refused" is "$RC" 1
+    check "stock list preserved" live_is_stock
+    check "no hook created" test ! -e "$UA_ROOT/var/lib/webosbrew/init.d/50-usb-audio"
+}
+
 for c in fresh check_audiod check_output check_kernel check_configd check_node check_stock \
     on on_twice on_keeps_other_entries flex adopt other_override module module_fails set_fails \
     off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro owner_bad \
@@ -1615,6 +1627,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_curve copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_headphone_on_webos26 usbonly_headphone_reverted usbonly_headphone_user_picks_output usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done
+t alsa_session_guards_native_and_copy test_alsa_session_guards_native_and_copy
 
 echo
 echo "$pass passed, $fail failed ($SHELL_NAME)"

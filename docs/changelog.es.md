@@ -4,7 +4,7 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 
 ## [Sin publicar]
 
-- Se añadió una prueba para desarrolladores que comprueba la conversión del formato de audio USB en un solo proceso de ALSA.
+- Se añadieron una prueba para desarrolladores y una sesión manual experimental para reproducir audio USB nativo con conversión de formato mediante ALSA.
 
 ## [1.3.0] - 2026-12-15
 

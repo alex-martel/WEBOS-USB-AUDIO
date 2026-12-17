@@ -4,7 +4,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 ## [Unreleased]
 
-- Added a developer probe for USB playback format conversion in one ALSA process.
+- Added a developer probe and an experimental manual session for native USB playback with ALSA format conversion.
 
 ## [1.3.0] - 2026-12-15
 

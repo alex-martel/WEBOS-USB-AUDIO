@@ -1,38 +1,48 @@
-# Native USB ALSA development
+# Native USB Audio Compatibility via ALSA
 
-This branch implements a developer probe for ALSA format conversion.  It activates the override in one fresh player process for one second of silence.  The process exits and its temporary config is removed.  There is no TV app control or stock audio service activation in this milestone.
+The goal is native single-output USB playback for endpoints that need a format LG does not send.  LG keeps ownership of the PCM, routing and remote volume.  ALSA's standard `plug` PCM converts playback over inline `hw`.  Capture goes to an inline hardware PCM.  The experimental backend uses POSIX shell and stock tools.  It needs no architecture-specific binary, preload change, systemd override or daemon-reload.
 
-## C3 findings
+The development checkout provides a standalone probe and a foreground manual service session.  The ordinary app still offers automatic selection, stock native playback and the audio copier.  App integration and boot activation are later milestones.  See the [evidence and decisions](../docs/development/findings.md) and [review and hardware plan](../docs/development/roadmap.md).
 
-The earlier manual trial used an LG OLED65C3PUA with firmware 43.21.96, webOS 26 (11.2.0-3711) and ALSA 1.2.11.  Its SteelSeries Arctis Nova 7P USB dongle advertised stereo S24_3LE at 48 kHz.  The SC9S soundbar used HDMI eARC.
+## Standalone probe
 
-- A fresh standalone ALSA process converted S16_LE at both the card name and numeric index when authorized.  Missing authorization or a different invocation left stock format negotiation in place.
-- In a separate native playback trial, audiooutputd owned the running S24_3LE stereo 48 kHz PCM with MMAP_INTERLEAVED access.  Remote volume, eARC switching and one unplug/replug worked.  Activation and restoration used one audiooutputd restart each, with no daemon-reload, custom library or service override.  Hearth stayed visible during the audio service restarts.
-- A later independent restart invalidated the invocation.  A synthetic USB add event then auto-selected silent USB.  A separate reboot with native USB already off left a dangling root ALSA symlink; eARC worked after boot.  Neither result establishes recovery from a crash or power loss during playback.
-- The earlier interposer prototype demonstrated playback on this same C3 at its own hardware checkpoint.  Its endpoint validation, explicit restart consent and narrow USB rediscovery are relevant to future service integration.  The latest interposer revision and this branch have no hardware test results.
-
-## Run the developer probe
-
-On a test system with the trial playback layout, pause playback, keep output gains low, leave the copier and native USB off, and select a non-USB output.  Keep the same device attached throughout the probe.  Read the card ID and index from `/proc/asound/cards` and pass them in that order.
+The owner can test a single player process with eARC selected, gains low, the copier and native USB off, and the target device idle.  Use the actual card ID and index from `/proc/asound/cards`.  This probe plays one second of silence and removes its private files on exit.
 
 ```sh
 sh alsa/compat.sh probe A7P 2
 ```
 
-The script checks the USB sysfs interface, the single playback device and its stereo 48 kHz S24_3LE format.  It compares the endpoint and available USB identity before and after playback.  It creates a private temporary ALSA config and a fresh invocation ID for `aplay`.  Review the verbose output for a plug PCM with S16_LE input and S24_3LE hardware output.  The exit code alone does not establish the selected PCM or audible playback.  This probe never creates a root ALSA symlink.  If an uncatchable signal leaves a temporary directory, the files have no effect on other processes.  Check the directory belongs to that run before removing it.
+Read the verbose output for a plug PCM accepting S16_LE and a stereo S24_3LE hardware leg at 48 kHz.  A successful exit is insufficient evidence of the hardware format.  The standalone probe uses only process-local ALSA config.  The `config`, `authorize` and `disarm` commands print config fragments for tests and inspection.
 
-`config CARD INDEX ABSOLUTE_AUTH_FILE` and `authorize INVOCATION_ID` print the separate config fragments for offline tests.  The main fragment preserves the trial's stock `hw` argument defaults and hint.  Only the selected ID or index at device zero loads the optional authorization.  The authorized definition uses an inline hardware PCM for capture and a plug over an inline hardware PCM for playback.
+## Experimental service session
+
+**Owner-run only after independent review.**  The examples are a proposed validation procedure for the development checkout.  Review the intended stock ALSA master and its included configuration before supplying its SHA-256 to the controller.  An arbitrary live digest alone tells the controller nothing about the schema or load order.  Keep the USB device and eARC soundbar attached.  Close other USB Audio clients and keep both outputs at low gain.
+
+```sh
+sh usb-audio.sh alsa-session status
+sh usb-audio.sh alsa-session check A7P 2 REVIEWED_SHA256
+sh usb-audio.sh alsa-session start --accept-audio-restarts A7P 2 REVIEWED_SHA256
+```
+
+The controller requires native USB and the copier to be off, eARC selected, no shared owners or startup hook, no custom ALSA config, and the reviewed stock master.  It also requires a matching `aplay` and libasound runtime, a sole USB endpoint with the trial layout, a writable root home, tmpfs at `/run`, and the checked audiooutputd/audiod environment and restart dependency.  Discovery of another layout blocks this experiment pending review.  The model and release number do not decide eligibility.
+
+The controller records link ownership, publishes an inert gate and starts one checked restart of the stock service pair.  It authorizes the verified new audiooutputd invocation before enabling the existing RAM systemprofile switch and sending one add event to the selected USB interface.  Early lookups remain raw and can be authorized later.  Play audio promptly if LG selects USB.  The controller compares the invocation and USB connection, and gives up if USB stays selected without a running S24_3LE stereo 48 kHz PCM owned by audiooutputd.  This is a recovery signal, including when playback is idle.  Audible output still requires listening.
+
+Press Ctrl+C for restoration.  The session also expires after 15 minutes of monitored use.  Restoration disarms new PCM opens, hands sound back to eARC if LG still has USB selected, removes the owned config link, disables its temporary switch and permits one checked restoration restart.  A different non-USB output selected manually is preserved.  From another terminal, `status` can tell whether recovery state exists.  If the foreground process is gone, the owner can request recovery after reviewing the state.
+
+```sh
+sh usb-audio.sh alsa-session restore --accept-audio-restarts
+```
+
+If the controller reports incomplete restoration, select HDMI eARC in the LG menu if necessary and retain the recovery state for review.  An uncertain activation or restoration restart is never retried automatically.  The owner and reviewer should inspect both unit jobs, invocation IDs, current Sound Out, the native switch and the link target before a separate recovery decision.  A dangling link after reboot must be checked against the recorded session target before removal.  Leave unknown links or files alone.
+
+Do not intentionally swap devices during this milestone's playback session.  The controller detects changes in the observed USB identity and ends the session.  Another device can reuse the ALSA ID and index between checks.  Forced controller death can require manual recovery, and open PCMs are not revoked by a file change.  Check the [hardware plan](../docs/development/roadmap.md) before any failure injection.
+
+## Offline checks
 
 ```sh
 python3 tests/alsa-config.py
+sh tests/alsa-session.sh
 ```
 
-These Linux tests use real libasound to evaluate the generated configuration, with a modeled kernel card ID for authorized requests.  They cover unauthenticated fallback, scope, arguments, malformed or missing authorization, and the effects of consuming a lazy hook.  They do not open a hardware PCM.
-
-## Before enabling the stock service
-
-Two observed ALSA cache behaviors block safe service-wide activation.  A device can present the same card ID and index after replacement, and a cached authorization can still be used after its file is removed.  The local probe's endpoint checks can report a change but cannot prevent a replacement between a check and the PCM open.  A watcher or a new invocation ID does not close that gap during the same invocation.  A process that checks before authorization is published can also consume the hook and stay unauthorized for the rest of that process.  Restarting or retriggering blindly can leave the TV on silent USB.
-
-Before proposing service activation, validate a strategy for binding conversion to the actual endpoint for the lifetime of the authorized process.  Compare the stock PCM schema and lookup order, reject existing ALSA overrides including dangling links, and verify process environment, namespace and paired restart scope.  Then establish a bounded recovery path that restores the previous non-USB route, removes only owned config, and clears the affected service's cached configuration with one checked restart.  Preserve shared owners and keep boot integration separate.
-
-Repeat the process-local probe on the C3 first.  After the service blockers are resolved, test Hearth and app foreground, remote volume, eARC handback, capture and unrelated ALSA clients, unplug and reconnect, replacement with a reused ID, unauthorized restart, and active-session reboot.  Record the service invocation, PCM owner PID, format and rate for each playback test.  Check stock native USB and the copier on the same setup before trying other TV and DAC models.
+The first test uses real libasound and models card-control lookup for successful conversion.  The second uses real files with simulated systemd, LG routing and USB events.  Neither test establishes stock TV service behavior.
