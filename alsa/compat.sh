@@ -29,11 +29,11 @@ config_path() {
     case "$1" in *[!A-Za-z0-9_./-]*) return 1 ;; esac
 }
 
-# Stable dispatch for device 0. The gate chooses the current index on
-# each open, even when ALSA has cached this configuration across a replug.
+# Stable dispatch for device 0. Only the authorized invocation evaluates
+# the live card, even if ALSA has cached this configuration across a replug.
 override() {
-    if ! card_name "$1" || ! card_index "$2" || ! config_path "$3"; then
-        fail "Invalid card, index or authorization path."
+    if ! card_name "$1" || ! config_path "$2"; then
+        fail "Invalid card or authorization path."
     fi
     printf 'ua_alsa.candidate."%s".d0 "ua_alsa.lookup"\n' "$1"
     awk 'BEGIN {for (i=0; i<100; i++) printf "ua_alsa.candidate.\"%d\".d0 \"ua_alsa.lookup\"\n", i}'
@@ -43,13 +43,13 @@ ua_alsa.lookup {
     @args.CARD { type string }
     @args.SUBDEV { type integer }
     @func refer
-    file "$3"
+    file "$2"
     name {
         @func concat
         strings [
             "ua_alsa_gate.i"
             { @func getenv vars [ INVOCATION_ID ] default "none" }
-            "." \$CARD ":CARD=" \$CARD ",SUBDEV=" \$SUBDEV
+            ":CARD=" \$CARD ",SUBDEV=" \$SUBDEV
         ]
     }
     default {
@@ -109,15 +109,14 @@ pcm.!hw {
 CONFIG
 }
 
-# Replace the whole authorization subtree each time ALSA reads the file.
-# The outer refer supplies stock hw when evaluation of the candidate fails.
+# Select the live USB card on each open for this invocation. Lookup
+# failures resolve to stock hw, including when the card is unplugged.
 authorize() {
     invocation "$1" || fail "Invalid invocation ID."
-    if ! card_name "$2" || ! card_index "$3"; then fail "Invalid authorized card or index."; fi
-    printf '!ua_alsa_gate {\n'
-    for key in "$2" "$3"; do
-        cat <<CONFIG
- i$1."$key" {
+    card_name "$2" || fail "Invalid authorized card."
+    cat <<CONFIG
+!ua_alsa_gate {
+ i$1 {
     @args [ CARD SUBDEV ]
     @args.CARD { type string }
     @args.SUBDEV { type integer }
@@ -126,21 +125,23 @@ authorize() {
         @func concat
         strings [
             "ua_alsa_gate.valid." { @func card_id card \$CARD }
-            ".n" { @func card_inum card \$CARD } ":SUBDEV=" \$SUBDEV
+            "." { @func card_driver card \$CARD } ":SUBDEV=" \$SUBDEV
         ]
     }
     default { type hw card \$CARD device 0 subdevice \$SUBDEV }
  }
-CONFIG
-    done
-    cat <<CONFIG
- valid."$2".n$3 {
+ valid."$2"."USB-Audio" {
     @args [ SUBDEV ]
     @args.SUBDEV { type integer }
     type asym
     playback.pcm {
         type plug
-        slave.pcm { type hw card "$2" device 0 subdevice \$SUBDEV }
+        slave {
+            format S24_3LE
+            channels 2
+            rate 48000
+            pcm { type hw card "$2" device 0 subdevice \$SUBDEV }
+        }
     }
     capture.pcm { type hw card "$2" device 0 subdevice \$SUBDEV }
  }
@@ -161,40 +162,23 @@ endpoint() (
     case "$path" in "$SYS"/devices/*) ;; *) return 1 ;; esac
     [ "$path/subsystem" -ef "$SYS/bus/usb" ] &&
         grep -Fxq DEVTYPE=usb_interface "$path/uevent" || return 1
-    layout=$(awk '
+    awk '
         /^Playback:$/ { playback = 1; next }
         /^Capture:$/ { playback = 0 }
         playback && $1 == "Interface" && $2 != "=" { interfaces++; interface=$2 }
         playback && $1 == "Altset" && $2 != "=" { altsets++; altset=$2 }
-        playback && $1 == "Endpoint:" {
-            endpoints++
-            for (i=2; i<=NF; i++) endpoint=endpoint (i==2 ? "" : " ") $i
-        }
+        playback && $1 == "Endpoint:" { endpoints++ }
         playback && $1 == "Format:" { formats++; format = ($0 ~ /Format:[ \t]+S24_3LE[ \t]*$/) }
         playback && $1 == "Channels:" { channels++; stereo = ($2 == 2 && NF == 2) }
         playback && $1 == "Rates:" { rates++; rate = ($2 == 48000 && NF == 2) }
         END {
-            if (!(interfaces == 1 && interface ~ /^[0-9]+$/ &&
-                  altsets == 1 && altset ~ /^[0-9]+$/ && endpoints <= 1 &&
-                  formats == 1 && format && channels == 1 && stereo && rates == 1 && rate)) exit 1
-            print interface ":" altset ":" endpoint
+            exit !(interfaces == 1 && interface ~ /^[0-9]+$/ &&
+                   altsets == 1 && altset ~ /^[0-9]+$/ && endpoints <= 1 &&
+                   formats == 1 && format && channels == 1 && stereo && rates == 1 && rate)
         }
-    ' "$card/stream0") || return 1
-    vendor=$(cat "$path/../idVendor") || return 1
-    product=$(cat "$path/../idProduct") || return 1
-    [ -n "$vendor" ] && [ -n "$product" ] || return 1
-    serial=''
-    if [ -e "$path/../serial" ]; then serial=$(cat "$path/../serial") || return 1; fi
-    # An empty serial is a compatibility match on the same port, with
-    # the same device IDs and playback layout.
-    case "$serial" in
-        *[!A-Za-z0-9._-]*) serial='' ;;
-        *[!0]*) ;;
-        *) serial='' ;;
-    esac
-    printf '%s:%s:%s:%s\n' "$vendor" "$product" "$serial" "$layout"
+    ' "$card/stream0" || return 1
+    # Snapshot the connection only for the initial probe and activation.
     stat -c '%d:%i' "$card" "$path" || return 1
-    printf '%s\n' "$vendor" "$product"
     cat "$path/../busnum" "$path/../devnum" || return 1
     printf '%s\n' "$path"
 )
@@ -215,9 +199,9 @@ probe() (
     trap 'exit 1' HUP INT TERM
     {
         printf '<%s>\n' "$STOCK"
-        override "$1" "$2" "$dir/auth.conf"
+        override "$1" "$dir/auth.conf"
     } > "$dir/probe.conf"
-    authorize "$id" "$1" "$2" > "$dir/auth.conf"
+    authorize "$id" "$1" > "$dir/auth.conf"
     [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed before playback."
     pcm="hw:$1,0"
     shift 2
@@ -230,8 +214,8 @@ probe() (
 )
 
 case "$#:${1:-}" in
-    4:config) override "$2" "$3" "$4" ;;
-    4:authorize) authorize "$2" "$3" "$4" ;;
+    3:config) override "$2" "$3" ;;
+    3:authorize) authorize "$2" "$3" ;;
     1:disarm) disarm ;;
     3:endpoint)
         if ! card_name "$2" || ! card_index "$3"; then fail "Invalid card or index."; fi
@@ -252,5 +236,5 @@ case "$#:${1:-}" in
         case "$5" in "$ROOT/usr/bin/aplay"|"$ROOT/bin/aplay") ;; *) fail "Invalid stock player path." ;; esac
         probe "$2" "$3" "$4" "$5"
         ;;
-    *) fail "Usage: compat.sh config CARD INDEX AUTH_FILE | authorize INVOCATION_ID CARD INDEX | disarm | probe CARD INDEX" ;;
+    *) fail "Usage: compat.sh config CARD AUTH_FILE | authorize INVOCATION_ID CARD | disarm | probe CARD INDEX" ;;
 esac

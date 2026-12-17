@@ -20,6 +20,11 @@ ALSA.snd_config_search.argtypes = [PTR, c.c_char_p, c.POINTER(PTR)]
 ALSA.snd_config_get_string.argtypes = [PTR, c.POINTER(c.c_char_p)]
 ALSA.snd_config_get_integer.argtypes = [PTR, c.POINTER(c.c_long)]
 ALSA.snd_config_delete.argtypes = [PTR]
+ALSA.snd_pcm_open.argtypes = [c.POINTER(PTR), c.c_char_p, c.c_int, c.c_int]
+ALSA.snd_pcm_close.argtypes = [PTR]
+ALSA.snd_pcm_set_params.argtypes = [PTR, c.c_int, c.c_int, c.c_uint, c.c_uint,
+                                  c.c_int, c.c_uint]
+ALSA.snd_pcm_format_value.argtypes = [c.c_char_p]
 
 # Match the stock defaults used in the trial. No host ALSA hooks or hardware.
 DEFAULTS = """defaults.pcm { card Internal device 3 subdevice -1 }
@@ -37,23 +42,31 @@ class Config(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.auth = Path(directory.name) / "auth.conf"
         config = Path(directory.name) / "alsa.conf"
-        config.write_text(DEFAULTS + generate("config", CARD, INDEX, str(self.auth)))
+        config.write_text(DEFAULTS + generate("config", CARD, str(self.auth)))
         old = os.environ.copy()
         # Restore the environment after releasing the process-global config.
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         self.addCleanup(ALSA.snd_config_update_free_global)
-        for key in ("INVOCATION_ID", "ALSA_PCM_CARD", "ALSA_CARD", "ALSA_PCM_DEVICE"):
+        for key in ("INVOCATION_ID", "ALSA_PCM_CARD", "ALSA_CARD", "ALSA_PCM_DEVICE",
+                    "TEST_CARD_ID", "TEST_CARD_DRIVER"):
             os.environ.pop(key, None)
         os.environ["ALSA_CONFIG_PATH"] = str(config)
 
-    def publish(self, kernel_id=CARD, kernel_index=INDEX, invocation=ID, gate_index=INDEX):
-        # Model the result of the hardware-only card_id lookup. Every other
-        # function, including the optional loading hook, runs in real ALSA.
-        auth = generate("authorize", invocation, CARD, gate_index)
-        self.assertIn("{ @func card_id card $CARD }", auth)
-        auth = auth.replace("{ @func card_id card $CARD }", '"' + kernel_id + '"')
-        auth = auth.replace("{ @func card_inum card $CARD }", kernel_index)
+    def publish(self, invocation=ID, playback=None):
+        # Only kernel card-control results and, optionally, the hardware
+        # device are modeled. ALSA evaluates the rest of the definition.
+        auth = generate("authorize", invocation, CARD)
+        for func, var in (("card_id", "TEST_CARD_ID"), ("card_driver", "TEST_CARD_DRIVER")):
+            lookup = "{ @func " + func + " card $CARD }"
+            self.assertIn(lookup, auth)
+            auth = auth.replace(lookup, '{ @func getenv vars [ ' + var + ' ] default "Missing" }')
+        if playback:
+            auth = auth.replace('pcm { type hw card "TestUSB" device 0 subdevice $SUBDEV }', playback)
         self.replace_auth(auth)
+        self.card()
+
+    def card(self, kernel_id=CARD, driver="USB-Audio"):
+        os.environ.update(TEST_CARD_ID=kernel_id, TEST_CARD_DRIVER=driver)
 
     def replace_auth(self, contents):
         staged = self.auth.with_suffix(".tmp")
@@ -106,26 +119,30 @@ class Config(unittest.TestCase):
         self.publish()
         os.environ["INVOCATION_ID"] = ID
         fields = [("type", "string"), ("playback.pcm.type", "string"),
-                  ("playback.pcm.slave.pcm.type", "string"), ("capture.pcm.type", "string")]
+                  ("playback.pcm.slave.pcm.type", "string"), ("capture.pcm.type", "string"),
+                  ("playback.pcm.slave.format", "string"), ("playback.pcm.slave.channels", "integer"),
+                  ("playback.pcm.slave.rate", "integer")]
         for name in ("hw:TestUSB,0,3", "hw:CARD=2,DEV=0,SUBDEV=3"):
-            self.assertEqual(self.resolve(name, fields), ("asym", "plug", "hw", "hw"))
+            self.assertEqual(self.resolve(name, fields), ("asym", "plug", "hw", "hw", "S24_3LE", 2, 48000))
             for path in ("playback.pcm.slave.pcm", "capture.pcm"):
                 request = [(path + "." + key, kind) for key, kind in
                            (("card", "string"), ("device", "integer"), ("subdevice", "integer"))]
                 self.assertEqual(self.resolve(name, request), (CARD, 0, 3))
 
     def test_reused_index_with_different_id(self):
-        self.publish("DifferentUSB")
+        self.publish()
+        self.card("DifferentUSB")
         os.environ["INVOCATION_ID"] = ID
         self.assertEqual(self.raw("hw:2,0"), ("hw", "2", 0, -1))
 
-    def test_moved_named_card_is_raw(self):
-        self.publish(kernel_index="4")
+    def test_matching_id_with_wrong_driver_is_raw(self):
+        self.publish()
+        self.card(driver="Internal")
         os.environ["INVOCATION_ID"] = ID
         self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
 
     def test_missing_kernel_card_is_raw(self):
-        self.replace_auth(generate("authorize", ID, CARD, INDEX))
+        self.replace_auth(generate("authorize", ID, CARD))
         os.environ["INVOCATION_ID"] = ID
         self.assertEqual(self.mode("hw:TestUSB,0"), "hw")
 
@@ -155,25 +172,48 @@ class Config(unittest.TestCase):
         self.publish()
         self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
 
-    def test_replug_moves_cached_numeric_gate(self):
+    def test_first_open_after_replug_uses_same_gate(self):
         os.environ["INVOCATION_ID"] = ID
         self.publish()
+        original_gate = self.auth.stat().st_ino
         self.assertEqual(self.mode("hw:2,0"), "asym")
-        self.replace_auth(generate("disarm"))
+        self.card("Missing", "Missing")
         self.assertEqual(self.mode("hw:2,0"), "hw")
-        self.publish(kernel_index="7", gate_index="7")
+        self.card()
+        self.assertEqual(self.mode("hw:2,0"), "asym")
+        self.card("DifferentUSB")
         self.assertEqual(self.mode("hw:2,0"), "hw")
+        self.card()
         self.assertEqual(self.mode("hw:7,0"), "asym")
         self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
         self.assertEqual(self.mode("hw:7,1"), "hw")
+        self.assertEqual(self.auth.stat().st_ino, original_gate)
+
+    def playback_result(self):
+        handle = PTR()
+        result = ALSA.snd_pcm_open(c.byref(handle), b"hw:2,0", 0, 0)
+        self.assertEqual(result, 0)
+        try:
+            # SND_PCM_ACCESS_RW_INTERLEAVED = 3
+            return ALSA.snd_pcm_set_params(handle, ALSA.snd_pcm_format_value(b"S16_LE"),
+                                          3, 2, 48000, 0, 100000)
+        finally:
+            ALSA.snd_pcm_close(handle)
+
+    def test_fixed_format_negotiation(self):
+        os.environ["INVOCATION_ID"] = ID
+        self.publish(playback="pcm { type null }")
+        self.assertEqual(self.playback_result(), 0)
+        # A mulaw PCM with a linear slave only accepts MU_LAW input.
+        self.publish(playback="pcm { type mulaw slave { format S16_LE pcm { type null } } }")
+        self.assertLess(self.playback_result(), 0)
 
     def test_config_injection_and_invalid_values(self):
-        for args in (("config", 'Bad.Card', INDEX, str(self.auth)),
-                     ("config", CARD, "02", str(self.auth)),
-                     ("config", CARD, INDEX, '/tmp/quoted"path'),
-                     ("authorize", "0" * 32, CARD, INDEX),
-                     ("authorize", ID.upper(), CARD, INDEX), ("authorize", "", CARD, INDEX),
-                     ("authorize", ID, CARD, "02")):
+        for args in (("config", 'Bad.Card', str(self.auth)),
+                     ("config", CARD, '/tmp/quoted"path'),
+                     ("authorize", "0" * 32, CARD),
+                     ("authorize", ID.upper(), CARD), ("authorize", "", CARD),
+                     ("authorize", ID, "02")):
             result = subprocess.run(["sh", SCRIPT, *args], capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0, args)
             self.assertEqual(result.stdout, b"", args)
@@ -226,7 +266,7 @@ test "$1 $2" = "-D hw:TestUSB,0"
 test -z "${LD_LIBRARY_PATH:-}"
 test "$(stat -c %a "$HOME")" = 700
 test "$(stat -c %a "$ALSA_CONFIG_PATH" "$HOME/auth.conf")" = "$(printf '600\n600')"
-grep -Fq "i$INVOCATION_ID." "$HOME/auth.conf"
+grep -Fq "i$INVOCATION_ID {" "$HOME/auth.conf"
 printf '%s\n' "$HOME"
 exit "$(cat "${0%/*}/result")"
 """)
@@ -260,26 +300,16 @@ exit "$(cat "${0%/*}/result")"
         self.assertIn("does not match the trial layout", result.stderr)
         self.assertEqual(result.stdout, "")
 
-    def test_endpoint_identity_and_connection_snapshot(self):
+    def test_activation_snapshot_detects_a_new_connection(self):
         def endpoint():
             return subprocess.check_output(["sh", SCRIPT, "endpoint", CARD, INDEX],
                                            env=self.env, text=True)
 
-        serial_less = endpoint().splitlines()[0]
-        self.assertEqual(serial_less, "1234:5678::1:1:0x05 (5 OUT) (ASYNC)")
-        (self.usb / "serial").write_text("00000000\n")
-        self.assertEqual(endpoint().splitlines()[0], serial_less)
-        (self.usb / "serial").write_text("unit123\n")
         before = endpoint()
-        self.assertEqual(before.splitlines()[0], "1234:5678:unit123:1:1:0x05 (5 OUT) (ASYNC)")
+        (self.usb / "serial").write_text("unit123\n")
+        self.assertEqual(endpoint(), before)
         (self.usb / "devnum").write_text("4\n")
-        after = endpoint()
-        self.assertNotEqual(before, after)
-        self.assertEqual(before.splitlines()[0], after.splitlines()[0])
-        (self.usb / "serial").write_text("unit456\n")
-        self.assertEqual(endpoint().splitlines()[0], "1234:5678:unit456:1:1:0x05 (5 OUT) (ASYNC)")
-        self.stream.write_text(self.stream.read_text().replace("Altset 1", "Altset 2"))
-        self.assertEqual(endpoint().splitlines()[0], "1234:5678:unit456:1:2:0x05 (5 OUT) (ASYNC)")
+        self.assertNotEqual(before, endpoint())
 
     def test_probe_sanitizes_stock_ssh_path(self):
         self.env["LD_LIBRARY_PATH"] = "/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib"

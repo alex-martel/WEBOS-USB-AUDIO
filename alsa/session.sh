@@ -317,15 +317,8 @@ alsa_find_index() {
 }
 
 alsa_endpoint() {
-    [ "$(alsa_find_index)" = "${1:-$alsa_index}" ] &&
-        sh "$alsa_compat" endpoint "$alsa_card" "${1:-$alsa_index}"
-}
-
-# Compare the vendor/product, optional serial and playback layout together
-# with the port/interface.
-# The connection snapshot also carries volatile device numbers and inodes.
-alsa_reconnect_identity() {
-    printf '%s\n' "$1" | awk 'NR == 1 { id=$0 } END { if (id != "" && NR > 1) print id "\n" $0 }'
+    [ "$(alsa_find_index)" = "$alsa_index" ] &&
+        sh "$alsa_compat" endpoint "$alsa_card" "$alsa_index"
 }
 
 # Keep both the file write and rename within the private runtime directory.
@@ -457,7 +450,7 @@ alsa_pcm_running_owner() {
 }
 
 alsa_check_pcm() {
-    alsa_pcm="$ASOUND/card$alsa_index/pcm0p/sub0"
+    alsa_pcm="$ASOUND/card$1/pcm0p/sub0"
     pcm_owner=$(alsa_pcm_running_owner "$alsa_pcm") || return 0
     pcm_params=$(awk '
         $1 == "format:" && $2 ~ /^[A-Z0-9_]+$/ { format=$2 }
@@ -489,45 +482,28 @@ EOF_PARAMS
     fi
 }
 
-alsa_poll_endpoint() {
-    if [ -n "$alsa_target" ]; then
-        if [ "$(alsa_endpoint)" != "$alsa_target" ]; then
-            alsa_gate disarm || die "Could not disarm the changed USB endpoint."
-            alsa_target=''
-            say "USB endpoint changed.  ALSA compatibility is disarmed."
-        fi
-        return 0
-    fi
-
-    [ -n "$alsa_original_identity" ] || return 0
-    next_index=$(alsa_find_index) || return 0
-    next_target=$(alsa_endpoint "$next_index") || return 0
-    [ "$(alsa_reconnect_identity "$next_target")" = "$alsa_original_identity" ] || return 0
-    [ "$(alsa_endpoint "$next_index")" = "$next_target" ] || return 0
-    alsa_owned_link && [ "$(alsa_running)" = "$alsa_active" ] ||
-        die "The audio service or ALSA link changed before reauthorization."
-    alsa_gate authorize "$alsa_invocation" "$alsa_card" "$next_index" ||
-        die "Could not authorize the reconnected USB endpoint."
-    if [ "$(alsa_endpoint "$next_index")" != "$next_target" ]; then
-        alsa_gate disarm || die "Could not disarm the changed USB endpoint."
-        return 0
-    fi
-    [ "$(alsa_running)" = "$alsa_active" ] || die "The audio service changed during reauthorization."
-    alsa_index=$next_index alsa_target=$next_target alsa_pcm_reported=''
-    say "USB endpoint reauthorized (ALSA card $alsa_index)."
-}
-
 alsa_monitor() {
     alsa_uptime=$(awk 'NR == 1 && $1 ~ /^[0-9]+[.][0-9]+$/ {print int($1)}' "$R/proc/uptime")
     [ -n "$alsa_uptime" ] || die "Could not read the session clock."
     alsa_deadline=$((alsa_uptime + 900))
-    alsa_pcm_reported=''
+    alsa_pcm_reported='' pcm_index=''
     while [ "$alsa_uptime" -lt "$alsa_deadline" ]; do
-        alsa_owned_link && [ "$(alsa_running)" = "$alsa_active" ] || die "The audio service or ALSA link changed."
-        alsa_poll_endpoint
-        if [ -n "$alsa_target" ]; then
+        alsa_owned_link &&
+        [ "$(alsa_prop "$alsa_unit" InvocationID)" = "$alsa_invocation" ] &&
+        [ "$(alsa_prop audiod.service InvocationID)" = "$alsa_pair_invocation" ] ||
+            die "The audio service or ALSA link changed."
+        # Discovery here only selects a PCM to inspect. The ALSA rule
+        # checks the live card itself, without waiting for this loop.
+        monitor_index=$(alsa_find_index) || monitor_index=''
+        if [ -n "$monitor_index" ] &&
+            { read -r monitor_card < "$ASOUND/card$monitor_index/id"; } 2>/dev/null &&
+            [ "$monitor_card" = "$alsa_card" ]; then
+            if [ "$pcm_index" != "$monitor_index" ]; then alsa_pcm_reported=''; fi
+            pcm_index=$monitor_index
             route=$(sound_get) && [ -n "$route" ] || die "Sound Out is unavailable."
-            if is_usb "$route"; then alsa_check_pcm; fi
+            if is_usb "$route"; then alsa_check_pcm "$pcm_index"; fi
+        else
+            pcm_index=''
         fi
         sleep 2
         alsa_uptime=$(awk 'NR == 1 && $1 ~ /^[0-9]+[.][0-9]+$/ {print int($1)}' "$R/proc/uptime")
@@ -553,7 +529,6 @@ alsa_preflight() {
         die "The stock player could not be verified against the audio service's libasound."
     fi
     alsa_target=$(alsa_endpoint) || die "The USB playback endpoint does not match the trial layout."
-    alsa_original_identity=$(alsa_reconnect_identity "$alsa_target")
 }
 
 alsa_stock_matches() { alsa_hash_matches "$alsa_stock" "$alsa_digest"; }
@@ -578,7 +553,7 @@ alsa_start() {
     trap alsa_finish EXIT
     trap 'exit 1' HUP INT TERM
     if ! alsa_gate disarm ||
-        ! sh "$alsa_compat" config "$alsa_card" "$alsa_index" "$ALSA_SESSION/gate.conf" > "$alsa_override" ||
+        ! sh "$alsa_compat" config "$alsa_card" "$ALSA_SESSION/gate.conf" > "$alsa_override" ||
         ! ln -sT "$alsa_override" "$alsa_link"; then
         die "Could not publish the owned ALSA link."
     fi
@@ -589,11 +564,11 @@ alsa_start() {
     alsa_ctl restart "$alsa_unit" || die "The activation restart did not complete."
     alsa_active=$(alsa_wait_restart "$alsa_old") || die "Could not verify the new audio service invocation."
     : > "$ALSA_SESSION/restarted" || die "Could not record the verified audio restart."
-    read -r _ alsa_invocation _ _ <<EOF_ACTIVE
+    read -r _ alsa_invocation _ _ alsa_pair_invocation <<EOF_ACTIVE
 $alsa_active
 EOF_ACTIVE
     [ "$(alsa_endpoint)" = "$alsa_target" ] && alsa_idle_native && alsa_owned_link &&
-        alsa_gate authorize "$alsa_invocation" "$alsa_card" "$alsa_index" && [ "$(alsa_running)" = "$alsa_active" ] ||
+        alsa_gate authorize "$alsa_invocation" "$alsa_card" && [ "$(alsa_running)" = "$alsa_active" ] ||
         die "Activation changed before the native USB switch."
 
     : > "$ALSA_SESSION/profile" || die "Could not record native switch ownership."
