@@ -30,7 +30,7 @@ setup() {
     export UA_ARECORD="$HERE/fakebin/arecord" UA_APLAY="$HERE/fakebin/aplay" UA_ALSALOOP="$HERE/fakebin/alsaloop" UA_AMIXER="$HERE/fakebin/amixer"
     export UA_NOCOPY=1 UA_COPY_RETRY=0
     unset UA_COPY_ONCE FAKE_ALSALOOP_FAIL FAKE_ARECORD_FAIL FAKE_COPY_SECS FAKE_UNDERRUNS UA_UACOPY FAKE_UACOPY_EXIT
-    unset FAKE_MOUNT_FAIL FAKE_SP_NONE FAKE_RESCAN_IGNORED
+    unset FAKE_MOUNT_FAIL FAKE_SP_NONE FAKE_RESCAN_IGNORED FAKE_RESCAN_FAIL
     unset FAKE_SUB_HOLD UA_WATCH_TRIES UA_WATCH_RETRY
     unset FAKE_CONFIGD_DOWN FAKE_SET_FAIL FAKE_SOUND_FAIL FAKE_MOD_FAIL FAKE_INSTALL_FAIL FAKE_SIG FAKE_IPK_URL FAKE_IPK_V FAKE_CL_SIG
     unset UA_RELEASE_BASE UA_API_BASE UA_RELEASE_PUBKEY
@@ -1647,6 +1647,129 @@ test_alsa_app_command_guards() {
     check "Sound Out untouched" is "$(sound)" tv_speaker_external_arc
 }
 
+alsa_profile_fixture() {
+    setup26
+    export PATH="$T/bin:$PATH"
+    mkdir -p "$T/bin" "$UA_ROOT/proc/sys/kernel/random"
+    # Model root-owned fixture files when CI runs as an unprivileged user.
+    cat > "$T/bin/stat" <<'EOF'
+#!/bin/sh
+if [ "$1:$2" = "-c:%u %a" ]; then
+    mode=$(command -p stat -c %a "$3") || exit 1
+    printf '0 %s\n' "$mode"
+else
+    command -p stat "$@"
+fi
+EOF
+    chmod +x "$T/bin/stat"
+    chmod 1777 "$UA_ROOT/tmp"
+    printf 'tmpfs %s/tmp tmpfs rw 0 0\n' "$UA_ROOT" >> "$UA_ROOT/proc/mounts"
+    profile_boot=00000000-0000-0000-0000-000000000001
+    profile_nonce=aabb1122aabb1122aabbaabb1122aabb
+    profile_ram="$UA_ROOT/tmp/usb-audio/webos-profile"
+    profile_dst="$UA_ROOT/var/webos-profile"
+    profile_record="$(DATA)/alsa-compat"
+    printf '%s\n' "$profile_boot" > "$UA_ROOT/proc/sys/kernel/random/boot_id"
+    mkdir -p "$profile_ram"
+}
+
+alsa_profile_mount() {
+    mkdir -p "$(DATA)"
+    printf '%s %s native\n' "$profile_nonce" "$profile_boot" > "$profile_record"
+    chmod 600 "$profile_record"
+    printf 'ssh\n' > "$(DATA)/owners"
+    printf '1\n' > "$(DATA)/added"
+    printf 'tv_speaker_external_arc\n' > "$(DATA)/prev-output"
+    "$UA_MOUNT" -t tmpfs -o rw "usb-audio-profile-$profile_nonce" "$profile_ram"
+    if [ "$1" = bound ]; then "$UA_MOUNT" -o bind "$profile_ram" "$profile_dst"; fi
+}
+
+alsa_profile_finish_after_reboot() {
+    printf '00000000-0000-0000-0000-000000000002\n' > "$UA_ROOT/proc/sys/kernel/random/boot_id"
+    run off --accept-audio-restarts
+    check "off succeeds after reboot" is "$RC" 0
+    check "recovery record cleared" test ! -e "$profile_record"
+    check "stock audioRenderer verified" sp_off_now
+    check "no profile mount remains" no_mounts
+    check "stock profile files unchanged" sp_untouched
+}
+
+test_alsa_profile_activation_conflict() {
+    alsa_profile_fixture
+    "$UA_MOUNT" -t tmpfs -o rw usb-audio-profile "$profile_ram"
+    run on --alsa --accept-audio-restarts A7P 2
+    check "untagged RAM mount prevents activation" has 'Existing systemprofile mounts'
+    check "mount untouched" grep -Fq "usb-audio-profile $profile_ram " "$UA_ROOT/proc/mounts"
+    check "no profile rescan" not_called debug/rescan
+    check "no recovery record created" test ! -e "$profile_record"
+}
+
+test_alsa_profile_partial() {
+    alsa_profile_fixture
+    alsa_profile_mount "$1"
+    run off --accept-audio-restarts
+    check "clears the owned mount even when LIVE is already off" no_mounts
+    check "rescans stock profile" called debug/rescan
+    check "retains metadata until the service restart can be verified" test -f "$profile_record"
+    check "blocked only by missing mock service stack" has 'restart scope could not be verified'
+    alsa_profile_finish_after_reboot
+}
+
+test_alsa_profile_rescan_failure() {
+    alsa_profile_fixture
+    alsa_profile_mount bound
+    export FAKE_RESCAN_FAIL=1
+    run off --accept-audio-restarts
+    check "unmounts succeeded" no_mounts
+    check "Off stops on a rejected rescan even when LIVE is already off" has 'Native USB restoration is incomplete'
+    check "keeps recovery record" test -f "$profile_record"
+    check "keeps native ownership" test -f "$(DATA)/added"
+    unset FAKE_RESCAN_FAIL
+    : > "$UA_ROOT/.luna.log"
+    run off --accept-audio-restarts
+    check "same-boot recovery retries the rescan with no bind left" called debug/rescan
+    check "same-boot recovery proceeds to the checked restart" has 'restart scope could not be verified'
+    alsa_profile_finish_after_reboot
+}
+
+test_alsa_profile_flag_still_enabled() {
+    alsa_profile_fixture
+    alsa_profile_mount bound
+    printf 'true\n' > "$UA_ROOT/.sp-state"
+    export FAKE_RESCAN_IGNORED=1
+    run off --accept-audio-restarts
+    check "unmounts succeeded" no_mounts
+    check "still-on live flag blocks Off" has 'Native USB restoration is incomplete'
+    check "keeps recovery record" test -f "$profile_record"
+}
+
+test_alsa_profile_foreign_mount() {
+    alsa_profile_fixture
+    alsa_profile_mount bound
+    printf 'foreign-profile %s tmpfs rw 0 0\n' "$profile_dst" >> "$UA_ROOT/proc/mounts"
+    cp "$UA_ROOT/proc/mounts" "$T/profile.mounts"
+    run off --accept-audio-restarts
+    check "unknown stacked mount prevents cleanup" has 'Unexpected systemprofile mounts'
+    check "mounts untouched" cmp -s "$T/profile.mounts" "$UA_ROOT/proc/mounts"
+    check "no profile rescan" not_called debug/rescan
+    check "keeps recovery record" test -f "$profile_record"
+}
+
+test_alsa_profile_other_owner() {
+    alsa_profile_fixture
+    alsa_profile_mount bound
+    printf 'app.tivibro.tv\n' >> "$(DATA)/owners"
+    cp "$UA_ROOT/proc/mounts" "$T/profile.mounts"
+    run off --accept-audio-restarts
+    check "waits for separate owner" has 'Another USB Audio owner is present'
+    check "leaves all mounts in place" cmp -s "$T/profile.mounts" "$UA_ROOT/proc/mounts"
+    check "keeps other owner's claim" grep -Fxq app.tivibro.tv "$(DATA)/owners"
+    check "keeps recovery record" test -f "$profile_record"
+}
+
+test_alsa_profile_ram_only() { test_alsa_profile_partial ram; }
+test_alsa_profile_before_rescan() { test_alsa_profile_partial bound; }
+
 for c in fresh check_audiod check_output check_kernel check_configd check_node check_stock \
     on on_twice on_keeps_other_entries flex adopt other_override module module_fails set_fails \
     off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro owner_bad \
@@ -1662,6 +1785,10 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
 done
 t alsa_session_guards_native_and_copy test_alsa_session_guards_native_and_copy
 t alsa_app_command_guards test_alsa_app_command_guards
+for c in alsa_profile_activation_conflict alsa_profile_ram_only alsa_profile_before_rescan \
+    alsa_profile_rescan_failure alsa_profile_flag_still_enabled alsa_profile_foreign_mount alsa_profile_other_owner; do
+    t "$c" "test_$c"
+done
 
 echo
 echo "$pass passed, $fail failed ($SHELL_NAME)"

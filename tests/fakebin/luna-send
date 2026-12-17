@@ -68,6 +68,7 @@ open(db,'w').write(json.dumps(d,indent=4))" "$4" "$UA_ROOT/.live" "$UA_ROOT/var/
     #   FAKE_SP_NONE         no audioRenderer profile
     #   FAKE_RESCAN_IGNORED  rescan changes nothing
     *systemprofile/debug/rescan*)
+        if [ -n "${FAKE_RESCAN_FAIL:-}" ]; then echo '{"returnValue":false}'; exit 0; fi
         if [ -z "${FAKE_RESCAN_IGNORED:-}" ]; then
             _d="$UA_ROOT/var/webos-profile"
             [ -f "$UA_ROOT/.sp-bind" ] && _d=$(cat "$UA_ROOT/.sp-bind")

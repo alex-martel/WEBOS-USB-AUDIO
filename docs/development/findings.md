@@ -48,6 +48,8 @@ In throwaway Podman containers, all 45 lifecycle cases and all 120 fake-TV cases
 
 The persistent path has not been validated on the TV.  `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753` remains the hardware checkpoint for the invocation-scoped rule and diagnostic session.
 
+Review of `92dc0e3` found that a tmpfs staged before the bind, or a bind interrupted before systemprofile accepted the change, could outlive Off.  Off had inferred mount ownership from the live flag and the ordinary native removal helper inferred that the tmpfs was absent from the absence of the bind.  The explicit ALSA path now names its mount source from the durable nonce, rejects residual or stacked mounts, and verifies the stock disabled flag after unmount and a successful rescan.  The fake-TV cases run the real app and profile helpers.  They model both interrupted mount layouts, a rejected rescan after a successful unmount, a still-enabled flag, and foreign mounts and owners.
+
 ## C3 preflight diagnostics
 
 The owner and reviewer examined the stock C3 read-only after `98422fa`.  The stock glibc loader could list `aplay` dependencies.  Its `/lib` libasound alias and the audio service's `/usr/lib` alias resolved to the same filesystem device and inode.  The controller now compares loader and library identities with the daemon maps and accepts the observed BSP search path.  Both service units were under `/etc/systemd/system`, with the expected restart dependency, empty drop-ins and no reload pending.

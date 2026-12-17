@@ -698,6 +698,8 @@ alsa_app_start_failed() {
 
 alsa_app_on() {
     alsa_recovery_pending && die "ALSA compatibility needs Off or recovery before enabling it again."
+    [ "$(sp_mount_layout "$SP_SRC")" = clear ] ||
+        die "Existing systemprofile mounts could not be established as ours."
     alsa_c3_digest || die "The reviewed C3 configuration is unavailable."
     alsa_check_start "$1" "$2" "$alsa_digest"
     if [ -e "$DATA" ] || [ -L "$DATA" ]; then alsa_dir_ok "$DATA" || die "The shared data directory is unsafe."; fi
@@ -719,7 +721,7 @@ alsa_app_on() {
     alsa_app_phase loaded || die "Could not save the verified activation restart."
     alsa_authorize_active
     alsa_app_phase native || die "Could not record native USB ownership."
-    if ! write_file "$ADDED" 1 || ! owner_add ssh || ! sp_on; then
+    if ! write_file "$ADDED" 1 || ! owner_add ssh || ! sp_on "$SP_SRC-$app_nonce"; then
         die "Could not enable native USB for the compatibility owner."
     fi
     alsa_discover_active
@@ -752,7 +754,7 @@ alsa_app_status() {
     if [ "$(alsa_boot_id 2>/dev/null)" != "$app_boot" ]; then say "recovery-needed Boot changed or could not be verified."; return; fi
     if [ "$app_phase" != native ] || ! alsa_runtime_ok || ! alsa_app_files ||
         ! alsa_owned_link "$alsa_override" ||
-        [ ! -f "$alsa_override" ] || [ "$(owners)" != ssh ] ||
+        [ ! -f "$alsa_override" ] || [ ! -f "$ALSA_SESSION/armed" ] || [ "$(owners)" != ssh ] ||
         ! read -r card expected_output expected_pair extra < "$ALSA_SESSION/armed" ||
         [ -n "$extra" ] || ! alsa_valid_invocation "$expected_pair" ||
         ! gate=$(sh "$alsa_compat" authorize "$expected_output" "$card" 2>/dev/null) ||
@@ -795,10 +797,19 @@ alsa_app_off() {
     fi
     alsa_app_shared_files || die "Unrecognized shared USB Audio files.  Leave them in place for review."
     other_owners=$(owners | awk '$0 != "ssh"')
-    if [ -z "$other_owners" ] && [ -f "$ADDED" ]; then
-        [ "$MODE" = profile ] || die "Could not verify the native USB switch for restoration."
-        watch_stop
-        lg_undo require-output || die "Native USB restoration is incomplete."
+    profile_src="$SP_SRC-$app_nonce"
+    if [ -n "$other_owners" ]; then
+        awk -v s="$profile_src" '$1 == s {found=1} END {exit found}' "$MOUNTS" ||
+            die "Another USB Audio owner is present and profile mount cleanup could not be verified."
+    else
+        layout=$(sp_mount_layout "$profile_src") || die "Unexpected systemprofile mounts.  Leave them in place for review."
+        if [ -f "$ADDED" ]; then
+            [ "$MODE" = profile ] || die "Could not verify the native USB switch for restoration."
+            watch_stop
+            if ! lg_handback require-output || ! sp_off "$profile_src"; then die "Native USB restoration is incomplete."; fi
+        elif [ "$layout" != clear ]; then
+            die "Native USB mount ownership could not be verified."
+        fi
     fi
     case "$restart" in
         uncertain) die "An audio restart was interrupted or uncertain.  No retry was sent.  See the recovery notes." ;;
@@ -818,6 +829,11 @@ alsa_app_off() {
     esac
     if [ -z "$other_owners" ] && [ -f "$ADDED" ]; then
         lg_handback require-output || die "Could not verify stock Sound Out after restoration."
+    fi
+    if [ -z "$other_owners" ]; then
+        if [ "$(sp_mount_layout "$profile_src")" != clear ] || ! sp_live || [ -n "$LIVE" ]; then
+            die "The stock disabled USB flag and absence of profile mounts could not be verified."
+        fi
     fi
     if [ -n "$live_session" ]; then
         if ! rm -f "$alsa_override" "$ALSA_SESSION/gate.conf" "$ALSA_SESSION/armed" "$ALSA_SESSION/armed.new" ||

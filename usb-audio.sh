@@ -257,8 +257,31 @@ sp_live() {
     case "$_pa" in *'"enableUsbSoundOutput":true'*) LIVE=$FLAG ;; esac
     return 0
 }
-sp_mounted() { awk -v s="$SP_SRC" -v d="$SP_DIR" '$1 == s && $2 == d { f = 1 } END { exit !f }' "$MOUNTS" 2>/dev/null; }
-sp_rescan() { luna -n 1 "$SPROF/debug/rescan" '{}' >/dev/null 2>&1; }
+sp_mounted() { awk -v s="${1:-$SP_SRC}" -v d="$SP_DIR" '$1 == s && $2 == d { f = 1 } END { exit !f }' "$MOUNTS" 2>/dev/null; }
+sp_rescan() {
+    _rescan=$(luna -n 1 "$SPROF/debug/rescan" '{}' 2>/dev/null) || return 1
+    ok_answer "$(printf '%s' "$_rescan" | tr -d ' \t\r\n')"
+}
+
+# Recognize only the transaction's tmpfs and bind, with no stacked or child
+# mounts at either path. The caller supplies the source recorded by its nonce.
+sp_mount_layout() {
+    [ ! -L "$RUN" ] && [ ! -L "$SP_RAM" ] && [ ! -L "$SP_DIR" ] || return 1
+    awk -v s="$1" -v r="$SP_RAM" -v d="$SP_DIR" '
+        $1 == s || $2 == r || $2 == d || index($2, r "/") == 1 || index($2, d "/") == 1 {
+            if ($1 != s || $3 != "tmpfs") unknown=1
+            else if ($2 == r) ram++
+            else if ($2 == d) bind++
+            else unknown=1
+        }
+        END {
+            if (unknown || ram > 1 || bind > 1) exit 1
+            if (bind && ram) print "bound"
+            else if (bind) print "bind"
+            else if (ram) print "ram"
+            else print "clear"
+        }' "$MOUNTS"
+}
 # sp_wait WANT: systemprofile answers on (1) or off (empty), within 5 seconds
 sp_wait() {
     _pw=0
@@ -272,31 +295,57 @@ sp_wait() {
 # Every mount of the copy goes: the TV's mounts are shared, so it also shows
 # in the apps' sandboxes, and systemprofile keeps the folder open (lazy)
 sp_unmount() {
+    if [ "$#" -gt 0 ]; then
+        _layout=$(sp_mount_layout "$1") || return 1
+        case "$_layout" in
+            bound|bind)
+                "$UMOUNT" -l "$SP_DIR" || return 1
+                _layout=$(sp_mount_layout "$1") || return 1 ;;
+        esac
+        case "$_layout" in
+            ram)
+                "$UMOUNT" -l "$SP_RAM" || return 1
+                rmdir "$SP_RAM" 2>/dev/null || : ;;
+            clear) ;;
+            *) return 1 ;;
+        esac
+        [ "$(sp_mount_layout "$1")" = clear ]
+        return
+    fi
     awk -v s="$SP_SRC" '$1 == s { print length($2), $2 }' "$MOUNTS" 2>/dev/null | sort -rn | cut -d ' ' -f 2- |
         while read -r _m; do "$UMOUNT" -l "$_m" 2>/dev/null; done
     rmdir "$SP_RAM" 2>/dev/null
     ! awk -v s="$SP_SRC" '$1 == s { f = 1 } END { exit !f }' "$MOUNTS" 2>/dev/null
 }
 sp_on() {
-    if ! sp_mounted; then
+    if [ "$#" -gt 0 ] && [ "$(sp_mount_layout "$1")" != clear ]; then return 1; fi
+    if ! sp_mounted "${1:-$SP_SRC}"; then
         [ -d "$SP_DIR" ] && [ ! -L "$SP_DIR" ] || return 1
         secure_run
         mkdir -p "$SP_RAM" || return 1
-        "$MOUNT" -t tmpfs -o size=8m,mode=0755 "$SP_SRC" "$SP_RAM" || { rmdir "$SP_RAM" 2>/dev/null; return 1; }
+        "$MOUNT" -t tmpfs -o size=8m,mode=0755 "${1:-$SP_SRC}" "$SP_RAM" || { rmdir "$SP_RAM" 2>/dev/null; return 1; }
         if ! cp -a "$SP_DIR/." "$SP_RAM/" || ! mkdir -p "$SP_RAM/override" \
             || ! write_file "$SP_RAM/$SP_FILE" "$SP_VALUE" || ! "$MOUNT" -o bind "$SP_RAM" "$SP_DIR"; then
-            sp_unmount
+            sp_unmount "$@"
             return 1
         fi
         log_change profile-mounted "$SP_DIR"
     fi
-    sp_rescan
-    sp_wait 1 && return 0
+    if [ "$#" -gt 0 ]; then
+        if [ "$(sp_mount_layout "$1")" = bound ] && sp_rescan && sp_wait 1; then return 0; fi
+    else
+        sp_rescan
+        sp_wait 1 && return 0
+    fi
     # systemprofile didn't take it: leave the TV as it was
-    sp_unmount && sp_rescan
+    sp_unmount "$@" && sp_rescan
     return 1
 }
 sp_off() {
+    if [ "$#" -gt 0 ]; then
+        sp_unmount "$1" && sp_rescan && sp_wait '' && [ "$(sp_mount_layout "$1")" = clear ]
+        return
+    fi
     sp_mounted || return 0
     sp_unmount || return 1
     log_change profile-unmounted "$SP_DIR"
@@ -317,7 +366,7 @@ stock_get() {
     if [ "$MODE" = profile ]; then
         # With the copy mounted, LG's own value is the one under it: off,
         # since "on" stops when LG turns it on
-        if sp_mounted; then STOCK=''; return 0; fi
+        if sp_mounted || { alsa_recovery_pending && alsa_app_profile_mounted; }; then STOCK=''; return 0; fi
         _sl=$LIVE
         sp_live || return 1
         STOCK=$LIVE LIVE=$_sl
@@ -591,6 +640,9 @@ alsa_load() {
     # shellcheck source=alsa/session.sh
     . "$HERE/alsa/session.sh"
 }
+alsa_app_profile_mounted() (
+    alsa_load && alsa_app_read && sp_mounted "$SP_SRC-$app_nonce"
+)
 alsa_status() (
     if ! alsa_recovery_pending; then say disabled
     elif alsa_load; then alsa_app_status

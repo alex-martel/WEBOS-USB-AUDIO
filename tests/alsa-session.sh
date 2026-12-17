@@ -24,6 +24,7 @@ setup() {
     ALSA_LEGACY_SESSION="$R/run/ua-alsa-session"
     DATA="$R/data"
     ALSA_RECORD="$DATA/alsa-compat"
+    SP_SRC=usb-audio-profile
     OWNERS="$R/owners"
     ADDED="$DATA/added"
     PREV="$DATA/prev-output"
@@ -672,17 +673,18 @@ setup_app() {
     watch_start() { [ ! -e /proc/self/fd/9 ] && record watch-start; }
     watch_stop() { record watch-stop; }
     sync() { :; }
+    sp_mount_layout() { printf '%s\n' clear; }
     lg_handback() {
         [ "$1" = require-output ] || return 1
         route=$(sound_get)
         [ -n "$route" ] || return 1
         if is_usb "$route"; then sound_handback "$(cat "$PREV")" || return 1; fi
     }
-    lg_undo() {
+    sp_off() {
         [ "$(cat "$ALSA_SESSION/gate.conf" 2>/dev/null || :)" != "$(command sh "$alsa_compat" authorize 00000000000000000000000000000002 A7P)" ] ||
             return 1
-        lg_handback "$1" || return 1
-        sp_off
+        [ "$1" = "$SP_SRC-aabb1122aabb1122aabbaabb1122aabb" ] || return 1
+        record profile-off
     }
     # shellcheck disable=SC2329 # Fail if this production path calls the experimental monitor.
     alsa_monitor() { die "The app lifecycle must not enter foreground monitoring."; }
