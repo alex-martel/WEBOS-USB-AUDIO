@@ -12,7 +12,6 @@ alsa_unit=audiooutputd.service
 alsa_compat="$HERE/alsa/compat.sh"
 
 alsa_ctl() { timeout 5 systemctl "$@" < /dev/null; }
-alsa_prop() { alsa_ctl show "$1" -p "$2" --value; }
 
 alsa_library() (
     lib=$(readlink -f "$R/usr/lib/libasound.so.2") || return 1
@@ -105,22 +104,21 @@ alsa_scope() (
     for unit in "$alsa_unit" audiod.service; do
         fields=$(alsa_ctl show "$unit" --all -p FragmentPath -p DropInPaths -p NeedDaemonReload \
             -p RequiredBy -p Requires -p BoundBy -p ConsistsOf -p PropagatesStopTo \
-            -p ExecStartPre -p ExecStartPost -p ExecStop -p ExecStopPost) || return 1
+            -p ExecStartPre -p ExecStartPost -p ExecStop -p ExecStopPost \
+            -p Type -p Restart -p Environment -p ExecStart) || return 1
         case "$(printf '%s\n' "$fields" | sed -n 's/^FragmentPath=//p')" in
             "/lib/systemd/system/$unit"|"/usr/lib/systemd/system/$unit"|"/etc/systemd/system/$unit") ;;
             *) return 1 ;;
         esac
-        for field in DropInPaths BoundBy ConsistsOf PropagatesStopTo; do
-            printf '%s\n' "$fields" | grep -qx "$field=" || return 1
+        for field in DropInPaths= BoundBy= ConsistsOf= PropagatesStopTo= NeedDaemonReload=no Type=simple Restart=on-failure; do
+            printf '%s\n' "$fields" | grep -Fxq "$field" || return 1
         done
         if printf '%s\n' "$fields" | grep -qE '^(ExecStartPre|ExecStartPost|ExecStop|ExecStopPost)=.+'; then
             return 1
         fi
-        printf '%s\n' "$fields" | grep -qx NeedDaemonReload=no || return 1
-        [ "$(alsa_prop "$unit" Type)" = simple ] &&
-        [ "$(alsa_prop "$unit" Restart)" = on-failure ] || return 1
         if [ "$unit" = "$alsa_unit" ]; then
-            printf '%s\n' "$fields" | grep -qx RequiredBy=audiod.service || return 1
+            if ! printf '%s\n' "$fields" | grep -Fxq RequiredBy=audiod.service ||
+                ! printf '%s\n' "$fields" | grep -Fxq "Environment=LD_PRELOAD=$alsa_preload"; then return 1; fi
             expected='path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd'
         else
             printf '%s\n' "$fields" | grep -qx RequiredBy= || return 1
@@ -128,26 +126,34 @@ alsa_scope() (
                 awk '{ for (i=1; i<=NF; i++) if ($i=="audiooutputd.service") found=1 } END {exit !found}' || return 1
             expected='path=/usr/sbin/audiod ; argv[]=/usr/sbin/audiod -d'
         fi
-        command_line=$(alsa_prop "$unit" ExecStart) || return 1
+        command_line=$(printf '%s\n' "$fields" | sed -n 's/^ExecStart=//p')
         case "$command_line" in
             *'}'*'{ '*) return 1 ;;
             "{ $expected ; ignore_errors=no ; "*' ; status='*' }') ;;
             *) return 1 ;;
         esac
     done
-    [ "$(alsa_prop "$alsa_unit" Environment)" = "LD_PRELOAD=$alsa_preload" ]
+)
+
+alsa_valid_invocation() {
+    case "$1" in *[!0-9a-f]*|00000000000000000000000000000000) return 1 ;; esac
+    [ "${#1}" = 32 ]
+}
+
+alsa_service_identity() (
+    fields=$(alsa_ctl show "$1" -p MainPID -p InvocationID -p ActiveState) || return 1
+    printf '%s\n' "$fields" | grep -qx ActiveState=active || return 1
+    pid=$(printf '%s\n' "$fields" | sed -n 's/^MainPID=//p')
+    invocation=$(printf '%s\n' "$fields" | sed -n 's/^InvocationID=//p')
+    case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
+    alsa_valid_invocation "$invocation" && printf '%s %s\n' "$pid" "$invocation"
 )
 
 # Compare systemd's invocation with the actual executable and process
 # environment. Include kernel start time and boot ID in the snapshot.
 alsa_running() (
-    fields=$(alsa_ctl show "$alsa_unit" -p MainPID -p InvocationID -p ActiveState) || return 1
-    printf '%s\n' "$fields" | grep -qx ActiveState=active || return 1
-    pid=$(printf '%s\n' "$fields" | sed -n 's/^MainPID=//p')
-    invocation=$(printf '%s\n' "$fields" | sed -n 's/^InvocationID=//p')
-    case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
-    case "$invocation" in *[!0-9a-f]*|00000000000000000000000000000000) return 1 ;; esac
-    [ "${#invocation}" = 32 ] || return 1
+    identity=$(alsa_service_identity "$alsa_unit") || return 1
+    pid=${identity% *} invocation=${identity#* }
     proc="$R/proc/$pid"
     [ "$proc/exe" -ef "$alsa_exe" ] &&
     awk '$1 == "Uid:" && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 {root=1} END {exit !root}' "$proc/status" &&
@@ -172,19 +178,13 @@ alsa_running() (
     esac
     start=$(sed 's/.*) //' "$proc/stat" | awk '{print $20}') || return 1
     boot=$(cat "$R/proc/sys/kernel/random/boot_id") || return 1
-    pair=$(alsa_ctl show audiod.service -p MainPID -p InvocationID -p ActiveState) || return 1
-    printf '%s\n' "$pair" | grep -qx ActiveState=active || return 1
-    audiod_pid=$(printf '%s\n' "$pair" | sed -n 's/^MainPID=//p')
-    case "$audiod_pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
+    pair=$(alsa_service_identity audiod.service) || return 1
     # shellcheck disable=SC2153 # AUDIOD is the stock path from usb-audio.sh.
-    [ "$R/proc/$audiod_pid/exe" -ef "$AUDIOD" ] || return 1
-    audiod=$(printf '%s\n' "$pair" | sed -n 's/^InvocationID=//p')
-    case "$audiod" in *[!0-9a-f]*|00000000000000000000000000000000) return 1 ;; esac
-    [ "${#audiod}" = 32 ] || return 1
+    [ "$R/proc/${pair% *}/exe" -ef "$AUDIOD" ] || return 1
     [ -n "$start" ] && [ -n "$boot" ] &&
-    [ "$(alsa_prop "$alsa_unit" MainPID)" = "$pid" ] &&
-    [ "$(alsa_prop "$alsa_unit" InvocationID)" = "$invocation" ] || return 1
-    printf '%s %s %s %s %s\n' "$pid" "$invocation" "$start" "$boot" "$audiod"
+    [ "$(alsa_service_identity "$alsa_unit")" = "$identity" ] &&
+    [ "$(alsa_service_identity audiod.service)" = "$pair" ] || return 1
+    printf '%s %s %s %s %s\n' "$pid" "$invocation" "$start" "$boot" "${pair#* }"
 )
 
 # Use the manager's clock, and wait out its checked rate limit once.
@@ -308,7 +308,7 @@ alsa_idle_native() {
     [ ! -e "$HOOK" ] && [ ! -L "$HOOK" ] && ! copying && ! sp_mounted &&
     ! copy_pid >/dev/null && ! watch_pid >/dev/null &&
     check_all && [ -z "$LIVE$STOCK" ] && [ "$KERNEL" = ready ] &&
-    [ "$(sound_get)" = external_arc ]
+    [ "$(sound_get)" = "$alsa_previous" ]
 }
 
 alsa_find_index() (
@@ -335,93 +335,11 @@ alsa_gate() {
     mv -f "$ALSA_SESSION/gate.new" "$ALSA_SESSION/gate.conf"
 }
 
-alsa_session_dir() {
-    alsa_dir_ok "$ALSA_SESSION" && [ "$(stat -c '%a' "$ALSA_SESSION")" = 700 ] &&
-        [ ! -L "$ALSA_SESSION/ref" ] && [ -f "$ALSA_SESSION/ref" ]
-}
-
-alsa_ref_path() (
-    ref=$(cat "$ALSA_SESSION/ref") || return 1
-    nonce=${ref#"$ALSA_SESSION/override."}
-    nonce=${nonce%.conf}
-    case "$nonce" in ''|*[!0-9a-f]*) return 1 ;; esac
-    [ "${#nonce}" = 32 ] && [ "$ref" = "$ALSA_SESSION/override.$nonce.conf" ] || return 1
-    printf '%s\n' "$ref"
-)
-
 alsa_owned_link() {
-    ref=${1:-}
-    if [ -z "$ref" ]; then ref=$(alsa_ref_path) || return 1; fi
-    [ -L "$alsa_link" ] && [ "$(readlink "$alsa_link")" = "$ref" ]
+    [ -L "$alsa_link" ] && [ "$(readlink "$alsa_link")" = "$1" ]
 }
 
-# Turn Sound Out back only if LG still has USB selected. Preserve a later
-# manual choice of a non-USB output, and never disable another app's flag.
-alsa_handback() {
-    alsa_output=$(sound_get)
-    [ -n "$alsa_output" ] || return 1
-    if is_usb "$alsa_output"; then sound_handback external_arc; else return 0; fi
-}
-
-alsa_wait_handback() (
-    for delay in 0 1 2; do
-        if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
-        if alsa_handback; then return 0; fi
-    done
-    return 1
-)
-
-alsa_restore() {
-    if ! alsa_session_dir; then
-        # Creation can be interrupted before any ownership record is written.
-        alsa_dir_ok "$ALSA_SESSION" && rmdir "$ALSA_SESSION"
-        return $?
-    fi
-    alsa_ref=$(alsa_ref_path) || return 1
-    # Disarm even if Sound Out is temporarily unavailable.
-    # An interrupted publisher can leave an uncommitted file. Unlink it
-    # under the same session lock before making a fresh replacement.
-    rm -f "$ALSA_SESSION/gate.new" && alsa_gate disarm || return 1
-    if [ -f "$ALSA_SESSION/profile" ]; then alsa_handback || :; fi
-    if alsa_owned_link; then rm "$alsa_link" || return 1; fi
-    if [ -f "$ALSA_SESSION/profile" ]; then
-        if [ -n "$(owners)" ] || ! sp_off || ! sp_live || [ -n "$LIVE" ]; then
-            alsa_wait_handback || :
-            return 1
-        fi
-        alsa_wait_handback || return 1
-    fi
-    if [ -f "$ALSA_SESSION/restart" ] && [ ! -f "$ALSA_SESSION/restored" ]; then
-        # A restart that returned an error may still have been queued. Keep
-        # its marker so a retry cannot queue another automatically.
-        [ ! -f "$ALSA_SESSION/restoring" ] || return 1
-        [ -f "$ALSA_SESSION/restarted" ] || return 1
-        [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] || return 1
-        recovery_from=$(alsa_running) && alsa_scope && alsa_quiet &&
-        [ "$(alsa_running)" = "$recovery_from" ] && alsa_scope || return 1
-        : > "$ALSA_SESSION/restoring" || return 1
-        alsa_ctl restart "$alsa_unit" || return 1
-        alsa_wait_restart "$recovery_from" >/dev/null || return 1
-        : > "$ALSA_SESSION/restored" || return 1
-    fi
-    if [ -f "$ALSA_SESSION/profile" ]; then alsa_wait_handback || return 1; fi
-    # Never recursively remove an unexpected directory.
-    rm -f "$alsa_ref" "$ALSA_SESSION/gate.conf" "$ALSA_SESSION/gate.new" \
-        "$ALSA_SESSION/profile" "$ALSA_SESSION/restart" "$ALSA_SESSION/restarted" "$ALSA_SESSION/restoring" \
-        "$ALSA_SESSION/restored" "$ALSA_SESSION/ref" || return 1
-    rmdir "$ALSA_SESSION"
-}
-
-alsa_finish() {
-    alsa_result=$?
-    trap - EXIT
-    trap '' HUP INT TERM
-    if ! alsa_restore; then
-        die "ALSA restoration is incomplete.  Select HDMI eARC if needed and follow the development recovery notes."
-    fi
-    say "ALSA session restored."
-    exit "$alsa_result"
-}
+alsa_disarm_session() { rm -f "$ALSA_SESSION/gate.new" && alsa_gate disarm; }
 
 # The leading service can return from restart before the dependent is ready.
 # Poll for a new verified invocation and an active audiod, with one deadline.
@@ -447,80 +365,6 @@ EOF_NEW
     return 1
 )
 
-alsa_pcm_running_owner() {
-    awk '
-        { sub(/[ \t]*:[ \t]*/, ": ") }
-        $1 == "owner_pid:" && $2 ~ /^[1-9][0-9]*$/ { owner=$2 }
-        $1 == "state:" && $2 == "RUNNING" { running=1 }
-        END {
-            if (!running) exit 1
-            print (owner ? owner : "?")
-        }
-    ' "$1/status" 2>/dev/null
-}
-
-alsa_check_pcm() {
-    alsa_pcm="$ASOUND/card$1/pcm0p/sub0"
-    pcm_owner=$(alsa_pcm_running_owner "$alsa_pcm") || return 0
-    pcm_params=$(awk '
-        $1 == "format:" && $2 ~ /^[A-Z0-9_]+$/ { format=$2 }
-        $1 == "channels:" && $2 ~ /^[1-9][0-9]*$/ { channels=$2 }
-        $1 == "rate:" && $2 ~ /^[1-9][0-9]*$/ { rate=$2 }
-        $1 == "access:" && $2 ~ /^[A-Z0-9_]+$/ { access=$2 }
-        END { print (format ? format : "?"), (channels ? channels : "?"),
-                    (rate ? rate : "?"), (access ? access : "unknown") }
-    ' "$alsa_pcm/hw_params" 2>/dev/null) || pcm_params='? ? ? unknown'
-    # Ignore a stream that stopped or changed ownership during the sample.
-    [ "$(alsa_pcm_running_owner "$alsa_pcm")" = "$pcm_owner" ] || return 0
-    read -r pcm_format pcm_channels pcm_rate pcm_access <<EOF_PARAMS
-$pcm_params
-EOF_PARAMS
-    expected_owner=${alsa_active%% *}
-    if [ "$pcm_owner" != '?' ] && [ "$pcm_owner" != "$expected_owner" ] &&
-        [ ! -d "$R/proc/$expected_owner/task/$pcm_owner" ]; then
-        die "Running USB PCM has unexpected owner PID $pcm_owner (expected audiooutputd PID $expected_owner or one of its threads)."
-    fi
-    if { [ "$pcm_format" != '?' ] && [ "$pcm_format" != S24_3LE ]; } ||
-        { [ "$pcm_channels" != '?' ] && [ "$pcm_channels" != 2 ]; } ||
-        { [ "$pcm_rate" != '?' ] && [ "$pcm_rate" != 48000 ]; }; then
-        die "Running USB PCM is incompatible (format $pcm_format, channels $pcm_channels, rate $pcm_rate)."
-    fi
-    if [ -z "$alsa_pcm_reported" ] && [ "$pcm_owner" != '?' ] &&
-        [ "$pcm_format" = S24_3LE ] && [ "$pcm_channels" = 2 ] && [ "$pcm_rate" = 48000 ]; then
-        say "Running USB PCM verified (owner PID $pcm_owner, $pcm_format, $pcm_channels channels, $pcm_rate Hz, access $pcm_access)."
-        alsa_pcm_reported=1
-    fi
-}
-
-alsa_monitor() {
-    alsa_uptime=$(awk 'NR == 1 && $1 ~ /^[0-9]+[.][0-9]+$/ {print int($1)}' "$R/proc/uptime")
-    [ -n "$alsa_uptime" ] || die "Could not read the session clock."
-    alsa_deadline=$((alsa_uptime + 900))
-    alsa_pcm_reported='' pcm_index=''
-    while [ "$alsa_uptime" -lt "$alsa_deadline" ]; do
-        alsa_owned_link &&
-        [ "$(alsa_prop "$alsa_unit" InvocationID)" = "$alsa_invocation" ] &&
-        [ "$(alsa_prop audiod.service InvocationID)" = "$alsa_pair_invocation" ] ||
-            die "The audio service or ALSA link changed."
-        # Discovery here only selects a PCM to inspect. The ALSA rule
-        # checks the live card itself, without waiting for this loop.
-        monitor_index=$(alsa_find_index) || monitor_index=''
-        if [ -n "$monitor_index" ] &&
-            { read -r monitor_card < "$ASOUND/card$monitor_index/id"; } 2>/dev/null &&
-            [ "$monitor_card" = "$alsa_card" ]; then
-            if [ "$pcm_index" != "$monitor_index" ]; then alsa_pcm_reported=''; fi
-            pcm_index=$monitor_index
-            route=$(sound_get) && [ -n "$route" ] || die "Sound Out is unavailable."
-            if is_usb "$route"; then alsa_check_pcm "$pcm_index"; fi
-        else
-            pcm_index=''
-        fi
-        sleep 2
-        alsa_uptime=$(awk 'NR == 1 && $1 ~ /^[0-9]+[.][0-9]+$/ {print int($1)}' "$R/proc/uptime")
-        [ -n "$alsa_uptime" ] || die "Could not read the session clock."
-    done
-}
-
 alsa_preflight() {
     alsa_card=$1 alsa_index=$2
     case "$3" in ''|*[!0-9a-f]*) die "A reviewed ALSA master config digest is required." ;; esac
@@ -531,7 +375,12 @@ alsa_preflight() {
     alsa_stock_matches ||
         die "The ALSA master configuration does not have the independently reviewed digest."
     alsa_config_clear || die "The stock ALSA paths are unavailable or custom ALSA configuration exists."
-    alsa_idle_native || die "Start with native USB and the copier off, no shared users, and HDMI eARC selected."
+    alsa_previous=external_arc
+    if [ "${alsa_negotiation:-fixed}" = auto ]; then
+        alsa_previous=$(sound_get)
+        case "$alsa_previous" in ''|*[!A-Za-z0-9_]*|*usb*) die "Select a working non-USB Sound Out first." ;; esac
+    fi
+    alsa_idle_native || die "Start with native USB and the copier off, no shared users, and the starting Sound Out still selected."
     if ! alsa_scope || ! alsa_old=$(alsa_running); then
         die "The stock audio service or restart scope could not be verified."
     fi
@@ -554,7 +403,7 @@ alsa_check_start() {
     fi
     if ! alsa_quiet || [ "$(alsa_running)" != "$alsa_old" ] || ! alsa_scope ||
         [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native ||
-        ! alsa_config_clear || ! alsa_stock_matches; then
+        ! alsa_stock_matches || ! alsa_config_clear; then
         die "The services, configuration, output or endpoint changed during preflight."
     fi
 }
@@ -566,60 +415,55 @@ alsa_nonce() {
 }
 
 alsa_publish() {
+    if ! alsa_invocations_match "$alsa_old" || ! alsa_scope ||
+        ! alsa_stock_matches || ! alsa_config_clear; then
+        die "The audio services or ALSA configuration changed before publication."
+    fi
     if ! alsa_gate disarm ||
         ! sh "$alsa_compat" config "$alsa_card" "$ALSA_SESSION/gate.conf" > "$alsa_override" ||
         ! ln -sT "$alsa_override" "$alsa_link"; then
         die "Could not publish the owned ALSA link."
     fi
-    if ! alsa_owned_link "$alsa_override" || [ "$(alsa_endpoint)" != "$alsa_target" ] ||
-        [ "$(alsa_running)" != "$alsa_old" ] || ! alsa_scope; then
+    if ! alsa_owned_link "$alsa_override" || [ "$(alsa_endpoint)" != "$alsa_target" ]; then
         die "The audio services or USB endpoint changed before restart."
     fi
 }
 
 alsa_restart_activation() {
-    alsa_ctl restart "$alsa_unit" || die "The activation restart did not complete."
-    alsa_active=$(alsa_wait_restart "$alsa_old") || die "Could not verify the new audio service invocation."
+    alsa_active=$(alsa_restart_pair "$alsa_old") || die "Could not verify the activation restart."
 }
+
+alsa_restart_pair() { alsa_ctl restart "$alsa_unit" && alsa_wait_restart "$1"; }
 
 alsa_authorize_active() {
     read -r _ alsa_invocation _ _ alsa_pair_invocation <<EOF_ACTIVE
 $alsa_active
 EOF_ACTIVE
-    [ "$(alsa_endpoint)" = "$alsa_target" ] && alsa_idle_native && alsa_owned_link "$alsa_override" &&
-        alsa_gate authorize "$alsa_invocation" "$alsa_card" "${alsa_negotiation:-fixed}" &&
-        [ "$(alsa_running)" = "$alsa_active" ] ||
+    if [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native || ! alsa_owned_link "$alsa_override" ||
+        ! alsa_gate authorize "$alsa_invocation" "$alsa_card" "${alsa_negotiation:-fixed}" ||
+        ! alsa_invocations_match "$alsa_active"; then
         die "Activation changed before the native USB switch."
+    fi
 }
 
 alsa_discover_active() {
     alsa_path=$(printf '%s\n' "$alsa_target" | awk 'END {print}')
     if ! alsa_owned_link "$alsa_override" || [ "$(alsa_endpoint)" != "$alsa_target" ] ||
-        [ "$(alsa_running)" != "$alsa_active" ] ||
+        ! alsa_invocations_match "$alsa_active" ||
         ! timeout 5 udevadm trigger --action=add "$alsa_path"; then
         die "Targeted USB rediscovery did not complete."
     fi
 }
 
-alsa_start() {
-    alsa_check_start "$@"
-    nonce=$(alsa_nonce) || die "No session ID available."
-    mkdir "$ALSA_SESSION" || die "Could not create the private ALSA session."
-    alsa_override="$ALSA_SESSION/override.$nonce.conf"
-    printf '%s\n' "$alsa_override" > "$ALSA_SESSION/ref" || die "Could not record ALSA ownership."
-    trap alsa_finish EXIT
-    trap 'exit 1' HUP INT TERM
-    alsa_publish
-    : > "$ALSA_SESSION/restart" || die "Could not record restart intent."
-    alsa_restart_activation
-    : > "$ALSA_SESSION/restarted" || die "Could not record the verified audio restart."
-    alsa_authorize_active
-    : > "$ALSA_SESSION/profile" || die "Could not record native switch ownership."
-    sp_on || die "systemprofile did not enable native USB."
-    alsa_discover_active
-    say "Experimental ALSA session authorized.  Play audio to verify it.  Press Ctrl+C to restore."
-    alsa_monitor
-}
+# The pair has passed a full inspection at this transition. Check that
+# neither service has been replaced while publishing or rediscovering.
+alsa_invocations_match() (
+    read -r pid invocation _ _ pair <<EOF_SNAPSHOT
+$1
+EOF_SNAPSHOT
+    [ "$(alsa_service_identity "$alsa_unit")" = "$pid $invocation" ] &&
+        [ "$(alsa_status_invocation audiod.service)" = "$pair" ]
+)
 
 # Use the timeout only inside the explicit ALSA command subshell.
 alsa_bound_luna() {
@@ -701,17 +545,16 @@ alsa_app_files() {
     done
 }
 
-alsa_app_disarm() {
-    rm -f "$ALSA_SESSION/gate.new" && alsa_gate disarm
-}
-
 alsa_app_start_failed() {
-    if alsa_app_files; then alsa_app_disarm || :; fi
+    if alsa_app_files; then alsa_disarm_session || :; fi
     say "ALSA activation did not finish.  Select a working Sound Out if needed, then review status and run off --accept-audio-restarts."
 }
 
 alsa_app_select() {
     alsa_recovery_pending && die "ALSA compatibility needs Off or recovery before enabling it again."
+    if [ -n "$(owners)" ] || copying || copy_pid >/dev/null; then
+        die "Turn off the active USB Audio backend before selecting ALSA compatibility."
+    fi
     [ "$(sp_mount_layout "$SP_SRC")" = clear ] ||
         die "Existing systemprofile mounts could not be established as ours."
     alsa_index=$(alsa_find_index) || die "Connect exactly one USB playback endpoint for ALSA compatibility."
@@ -742,7 +585,7 @@ alsa_app_on() {
     alsa_app_shared_files || die "Unrecognized shared USB Audio files."
     if [ -e "$ADDED" ] || [ -L "$ADDED" ]; then die "Restore the previous USB Audio state first."; fi
     secure_data || die "Could not open shared USB Audio data."
-    note_prev && [ "$(cat "$PREV")" = external_arc ] || die "Could not remember the starting Sound Out."
+    note_prev && [ "$(cat "$PREV")" = "$alsa_previous" ] || die "Could not remember the starting Sound Out."
     app_nonce=$(alsa_nonce) || die "Could not identify this ALSA session."
     app_boot=$(alsa_boot_id) || die "Could not identify this boot."
     app_phase=''
@@ -761,8 +604,7 @@ alsa_app_on() {
         die "Could not enable native USB for the compatibility owner."
     fi
     alsa_discover_active
-    if [ "$(alsa_status_invocation "$alsa_unit")" != "$alsa_invocation" ] ||
-        [ "$(alsa_status_invocation audiod.service)" != "$alsa_pair_invocation" ]; then
+    if ! alsa_invocations_match "$alsa_active"; then
         die "An audio service changed during USB rediscovery."
     fi
     write_file "$ALSA_SESSION/armed" "$alsa_card $alsa_invocation $alsa_pair_invocation $alsa_negotiation" ||
@@ -772,16 +614,9 @@ alsa_app_on() {
     say "Native USB with ALSA compatibility is armed."
 }
 
-alsa_valid_invocation() {
-    case "$1" in *[!0-9a-f]*|00000000000000000000000000000000) return 1 ;; esac
-    [ "${#1}" = 32 ]
-}
-
 alsa_status_invocation() (
-    fields=$(alsa_ctl show "$1" -p ActiveState -p InvocationID) || return 1
-    printf '%s\n' "$fields" | grep -qx 'ActiveState=active' || return 1
-    invocation=$(printf '%s\n' "$fields" | sed -n 's/^InvocationID=//p')
-    alsa_valid_invocation "$invocation" && printf '%s\n' "$invocation"
+    identity=$(alsa_service_identity "$1") || return 1
+    printf '%s\n' "${identity#* }"
 )
 
 alsa_app_status() {
@@ -820,7 +655,7 @@ alsa_app_off() {
     live_session=''
     if [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then
         alsa_app_files || die "Unexpected ALSA runtime files.  Leave them in place for review."
-        alsa_app_disarm || die "Could not disarm ALSA compatibility."
+        alsa_disarm_session || die "Could not disarm ALSA compatibility."
         live_session=1
     fi
     if [ -e "$alsa_link" ] || [ -L "$alsa_link" ]; then
@@ -857,7 +692,7 @@ alsa_app_off() {
                 die "The stock ALSA configuration or restart scope could not be verified."
             fi
             alsa_app_phase restoring || die "Could not save restoration restart intent."
-            if ! alsa_ctl restart "$alsa_unit" || ! alsa_wait_restart "$recovery_from" >/dev/null; then
+            if ! alsa_restart_pair "$recovery_from" >/dev/null; then
                 die "The restoration restart was not verified.  No retry will be sent."
             fi
             alsa_app_phase restored || die "Could not save the verified restoration restart."
@@ -896,48 +731,4 @@ cmd_alsa_app() (
             alsa_app_off
             ;;
     esac
-)
-
-cmd_alsa_session() (
-    is_root || die "The ALSA session needs root."
-    alsa_negotiation=fixed
-    alsa_recovery_pending && die "Turn off ALSA compatibility before starting an experimental session."
-    umask 077
-    [ "$#" -gt 0 ] || die "Choose alsa-session status, start, or restore."
-    case "$#:$1" in
-        1:status)
-            if alsa_legacy_present; then say "Legacy ALSA recovery state found under /run.  Review it before starting a new session."
-            elif [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then say "ALSA session recovery state exists."
-            elif [ -L "$alsa_link" ]; then say "An ALSA link exists.  Check its ownership before changing it."
-            else say "No ALSA session."; fi
-            return 0
-            ;;
-        4:check)
-            alsa_bound_luna
-            alsa_preflight "$2" "$3" "$4"
-            say "The read-only ALSA service preflight passed.  The playback probe and restart checks still run at activation."
-            return 0
-            ;;
-        5:start|2:restore)
-            [ "$2" = --accept-audio-restarts ] ||
-                die "Explicit consent for audiooutputd and audiod restarts is required."
-            ;;
-        *) die "Usage: alsa-session check CARD INDEX REVIEWED_SHA256 | start --accept-audio-restarts CARD INDEX REVIEWED_SHA256 | restore --accept-audio-restarts | status" ;;
-    esac
-    if alsa_legacy_present; then die "Legacy ALSA recovery state found under /run.  Review it before starting a new session."; fi
-    alsa_runtime_ok || die "The private ALSA runtime under /tmp is unavailable."
-    if [ "$1" = restore ] && [ ! -d "$ALSA_RUNTIME" ]; then
-        say "No live ALSA session."
-        return 0
-    fi
-    alsa_lock
-    alsa_recovery_pending && die "Turn off ALSA compatibility before starting an experimental session."
-    alsa_bound_luna
-    if [ "$1" = restore ]; then
-        if [ ! -e "$ALSA_SESSION" ] && [ ! -L "$ALSA_SESSION" ]; then say "No live ALSA session."; return 0; fi
-        alsa_restore || die "ALSA restoration is incomplete.  Follow the development recovery notes."
-        say "ALSA session restored."
-    else
-        alsa_start "$3" "$4" "$5"
-    fi
 )

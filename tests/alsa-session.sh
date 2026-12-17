@@ -13,8 +13,8 @@ record() { printf '%s\n' "$*" >> "$R/trace"; }
 alsa_recovery_pending() { [ -e "$ALSA_RECORD" ] || [ -L "$ALSA_RECORD" ]; }
 
 load_controller() {
-    # shellcheck source=alsa/session.sh
-    . "$HERE/alsa/session.sh"
+    # shellcheck source=alsa/trial.sh
+    . "$HERE/alsa/trial.sh"
 }
 
 setup() {
@@ -78,7 +78,9 @@ setup() {
     alsa_player_loader() { printf '%s\n' "$R/lib/ld-linux.so.3"; }
     alsa_running() {
         i=$(cat "$R/invocation")
-        printf '%s %032d 123 boot %032d\n' "$i" "$i" "$(cat "$R/pair-invocation")"
+        pid=$i
+        if [ "$pid" = 1 ]; then pid=101; fi
+        printf '%s %032d 123 boot %032d\n' "$pid" "$i" "$(cat "$R/pair-invocation")"
     }
     alsa_ctl() {
         case "$1" in
@@ -102,7 +104,11 @@ setup() {
             show)
                 [ ! -f "$R/unreadable-service" ] || return 1
                 case "$3:$4:$5:${6:-}" in
-                    -p:ActiveState:-p:InvocationID) printf 'ActiveState=active\nInvocationID=' ;;
+                    -p:MainPID:-p:InvocationID)
+                        pid=$(cat "$R/invocation")
+                        if [ "$pid" = 1 ]; then pid=101; fi
+                        printf 'MainPID=%s\nActiveState=active\nInvocationID=' "$pid"
+                        ;;
                     -p:InvocationID:--value:) ;;
                     *) return 1 ;;
                 esac
@@ -125,7 +131,7 @@ setup() {
         if [ -f "$R/app-test" ]; then printf 'convert\n'; fi
         cat "$R/endpoint" "$R/interface"
     }
-    alsa_idle_native() { [ "$(sound_get)" = external_arc ] && [ -z "$(owners)" ]; }
+    alsa_idle_native() { [ "$(sound_get)" = "$alsa_previous" ] && [ -z "$(owners)" ]; }
     sound_get() { cat "$R/route"; }
     is_usb() { [ "$1" = usb_speaker ]; }
     sound_handback() { record "handback $1"; printf '%s\n' "$1" > "$R/route"; }
@@ -141,6 +147,8 @@ setup() {
     }
     sp_off() { record profile-off; }
     owners() { if [ -f "$OWNERS" ]; then cat "$OWNERS"; fi; }
+    copying() { return 1; }
+    copy_pid() { return 1; }
     sleep() {
         if [ "$1" = 2 ]; then printf '910.00 0.00\n' > "$R/proc/uptime"; fi
     }
@@ -566,17 +574,13 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
                 printf 'FragmentPath=%s/%s\n' "${unit_dir:-/etc/systemd/system}" "$unit"
                 printf 'DropInPaths=%s\nNeedDaemonReload=no\nBoundBy=\nConsistsOf=\nPropagatesStopTo=\n' "${drop_in:-}"
                 printf 'ExecStartPre=%s\n' "${start_pre:-}"
-                if [ "$unit" = audiod.service ]; then printf 'RequiredBy=\nRequires=%s\n' "${requires:-audiooutputd.service}"
-                else printf 'RequiredBy=%s\n' "${required_by:-audiod.service}"; fi
-                ;;
-            -p:Type:--value) printf 'simple\n' ;;
-            -p:Restart:--value) printf 'on-failure\n' ;;
-            -p:Environment:--value) printf 'LD_PRELOAD=%s\n' "$alsa_preload" ;;
-            -p:ExecStart:--value)
+                printf 'Type=%s\nRestart=%s\n' "${service_type:-simple}" "${restart_policy:-on-failure}"
                 if [ "$unit" = audiod.service ]; then
-                    printf '{ path=/usr/sbin/audiod ; argv[]=/usr/sbin/audiod %s ; ignore_errors=no ; pid=102 ; status=0/0 }\n' "${audiod_args:--d}"
+                    printf 'RequiredBy=\nRequires=%s\n' "${requires:-audiooutputd.service}"
+                    printf 'ExecStart={ path=/usr/sbin/audiod ; argv[]=/usr/sbin/audiod %s ; ignore_errors=no ; pid=102 ; status=0/0 }\n' "${audiod_args:--d}"
                 else
-                    printf '{ path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd ; ignore_errors=no ; pid=101 ; status=0/0 }\n'
+                    printf 'RequiredBy=%s\nEnvironment=LD_PRELOAD=%s\n' "${required_by:-audiod.service}" "${unit_preload:-$alsa_preload}"
+                    printf 'ExecStart={ path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd ; ignore_errors=no ; pid=101 ; status=0/0 }\n'
                 fi
                 ;;
             -p:MainPID:--value) printf '101\n' ;;
@@ -637,6 +641,9 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     if unit_dir=/run/systemd/system alsa_scope; then die "Unexpected unit directory accepted."; fi
     if drop_in=override.conf alsa_scope; then die "Unit drop-in accepted."; fi
     if start_pre=unexpected alsa_scope; then die "Unexpected unit startup command accepted."; fi
+    if service_type=notify alsa_scope; then die "Unexpected service type accepted."; fi
+    if restart_policy=always alsa_scope; then die "Unexpected restart policy accepted."; fi
+    if unit_preload=/tmp/replacement.so alsa_scope; then die "Unexpected preload accepted."; fi
     if audiod_args=--unknown alsa_scope; then die "Modified audiod command accepted."; fi
     if requires=unrelated.service alsa_scope; then die "Missing audiod dependency accepted."; fi
     if required_by='audiod.service unrelated.service' alsa_scope; then die "Unexpected restart dependency accepted."; fi
@@ -713,6 +720,13 @@ app_case() (
         check missing "$ALSA_SESSION"
         return 0
     fi
+    if [ "$case_name" = app-usb-start ]; then
+        printf 'usb_speaker\n' > "$R/route"
+        if cmd_alsa_app on; then die "Accepted USB as the starting Sound Out."; fi
+        check test ! -s "$R/trace"
+        check missing "$ALSA_RECORD"
+        return 0
+    fi
     if [ "$case_name" = app-activation-uncertain ]; then
         : > "$R/fail-activation"
         if cmd_alsa_app on A7P 2; then die "Accepted a failed activation restart."; fi
@@ -760,6 +774,7 @@ app_case() (
         check test "$(grep -c restart "$R/trace")" = 2
         return 0
     fi
+    if [ "$case_name" = app-speaker-start ]; then printf 'tv_speaker\n' > "$R/route"; fi
     check cmd_alsa_app on A7P 2
     check test "$(alsa_app_status)" = armed
     check expect_trace 'probe
@@ -840,6 +855,7 @@ watch-start'
             if grep -q handback "$R/trace"; then die "Off replaced the manually selected Sound Out."; fi
             ;;
         app-remembered-route) check test "$(sound_get)" = tv_speaker_external_arc ;;
+        app-speaker-start) check test "$(sound_get)" = tv_speaker ;;
         app-reboot) check test "$(grep -c restart "$R/trace")" = 1 ;;
         *) check test "$(sound_get)" = external_arc ;;
     esac
@@ -851,7 +867,7 @@ watch-start'
 
 for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route \
     app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
-    app-reboot app-conflict app-probe-fails app-replaced-link app-other-owner app-restore-uncertain; do
+    app-reboot app-conflict app-probe-fails app-usb-start app-speaker-start app-replaced-link app-other-owner app-restore-uncertain; do
     app_case "$app_test"
     passed=$((passed + 1))
     printf 'ok   %s\n' "$app_test"

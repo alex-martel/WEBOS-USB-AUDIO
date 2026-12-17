@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - name: ShellCheck the script (POSIX sh, like the TV)
         run: |
-          shellcheck -s sh usb-audio.sh alsa/session.sh alsa/compat.sh tests/alsa-session.sh \
+          shellcheck -s sh usb-audio.sh alsa/session.sh alsa/trial.sh alsa/compat.sh tests/alsa-session.sh \
             tests/run.sh tests/fakebin/luna-send tests/fakebin/mount tests/fakebin/umount tests/fakebin/modprobe tests/fakebin/nyx-cmd tests/fakebin/paplay tests/fakebin/uname tests/fakebin/uacopy tests/fakebin/amixer tests/fakebin/arecord webos-app/build.sh copier/build.sh
           shellcheck scripts/firmware-audit/survey.sh
           shellcheck -s sh scripts/ai-context.sh docs/tivibro-sync/usb-audio-sync.sh

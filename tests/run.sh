@@ -1672,6 +1672,13 @@ test_alsa_native_passthrough() {
     alsa_playback_fixture
     printf ' 3 [Input         ]: USB-Audio - USB Microphone\n' >> "$UA_ROOT/proc/asound/cards"
     mkdir -p "$UA_ROOT/proc/asound/card3/pcm0c/sub0"
+    mkdir -p "$(DATA)"
+    printf 'app.tivibro.tv\n' > "$(DATA)/owners"
+    run on --alsa --accept-audio-restarts
+    check "another owner blocks a backend change" has "Turn off the active USB Audio backend"
+    check "the shared owner remains" grep -Fxq app.tivibro.tv "$(DATA)/owners"
+    rm "$(DATA)/owners"
+    rmdir "$(DATA)"
     run on --alsa --accept-audio-restarts
     check "native-capable card uses stock Native LG" is "$RC" 0
     check "stock native flag enabled" sp_on_now

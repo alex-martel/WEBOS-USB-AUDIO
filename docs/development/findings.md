@@ -62,6 +62,14 @@ All 19 configuration and probe cases passed with libasound 1.2.11 and 1.2.14 in 
 
 The reviewed system ALSA digests and include paths, stock libasound/player identity, native systemprofile switch, and checked LG service scope remain prerequisites for conversion.  Support for a different ALSA schema or service layout needs independent evidence about config precedence, PCM arguments, service behavior and safe recovery.
 
+## Production code and lifecycle simplification
+
+The app can begin from a working, readable non-USB Sound Out, records it via the app's existing previous-output helper, and checks that it stays selected until the gate is ready.  The foreground diagnostic retains its eARC start and fixed conversion profile for hardware comparison.  The app loads no PCM inspection, timeout or foreground recovery code.  The existing application watcher and the explicit ownership and restart boundaries still apply.
+
+Service validation batches each unit's layout properties into one request.  The two active-service identity checks share one parser.  Full executable, environment, namespace and mapped-library verification stays at preflight, immediately after the checked restart and at restoration.  Between those checks, one-shot transitions verify the active invocation pair and endpoint snapshot.  Neither transition nor diagnostic changes add a production process or a recurring command.
+
+Measured against the Phase 4 recovery checkpoint by physical shell lines, the two ALSA files on the production load path went from 1,146 to 1,030 lines (`session.sh` 906 to 734, `compat.sh` 240 to 296).  Including `usb-audio.sh`, the production load path went from 3,368 to 3,260.  The separate foreground-only `trial.sh` is 227 lines, most of which previously lived in the shared session file.  Retaining the diagnostic and adding generic eligibility and probe checks grows the combined shell sources by 119 lines.  These counts exclude tests and documentation.
+
 ## C3 preflight diagnostics
 
 The owner and reviewer examined the stock C3 read-only after `98422fa`.  The stock glibc loader could list `aplay` dependencies.  Its `/lib` libasound alias and the audio service's `/usr/lib` alias resolved to the same filesystem device and inode.  The controller now compares loader and library identities with the daemon maps and accepts the observed BSP search path.  Both service units were under `/etc/systemd/system`, with the expected restart dependency, empty drop-ins and no reload pending.

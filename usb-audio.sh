@@ -2219,7 +2219,10 @@ case "${1:-status}" in
     changes) changes "${2:-}" ;;
     version) say "$VERSION" ;;
     alsa-session)
-        alsa_load || die "The experimental controller requires a development checkout."
+        [ -f "$HERE/alsa/trial.sh" ] && [ -f "$HERE/alsa/session.sh" ] && [ -f "$HERE/alsa/compat.sh" ] ||
+            die "The experimental controller requires a development checkout."
+        # shellcheck source=alsa/trial.sh
+        . "$HERE/alsa/trial.sh"
         shift
         cmd_alsa_session "$@"
         ;;
