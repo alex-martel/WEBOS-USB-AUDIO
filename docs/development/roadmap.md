@@ -14,7 +14,7 @@ The manual service controller is experimental and available from a development c
 
 An isolated libasound 1.2.14 experiment passed nine modeled resolutions using one gate file throughout.  First lookups at the old and a changed index after reconnect resolved to the constrained playback plug.  An absent card, different card ID or driver, unrelated PCM device and different invocation resolved to raw hardware.  Capture stayed inline hardware.  The fixture modeled card-control results and resolved ALSA definitions without opening a hardware PCM.  The owner subsequently verified automatic playback recovery on the C3 at `b44e0f0`.
 
-The implementation uses the first option, keeping the gate available for the authorized invocation through reconnects.  Runtime supervision checks the two invocation IDs and expected PCM, while full service and mapped-library checks stay around activation and restoration.  A later change can evaluate the existing Sound Out subscription for observation.  The current foreground loop also checks the session limit and handles Ctrl+C restoration.
+The implementation uses the first option, keeping the gate available for the authorized invocation through reconnects.  The experimental foreground controller still checks both invocation IDs, monitors the expected PCM, enforces the session limit and handles Ctrl+C restoration.  Full service and mapped-library checks stay around activation and restoration.  The [production lifecycle proposal](lifecycle.md) moves ongoing checks to explicit app actions and keeps the existing Sound Out watcher in its current role.
 
 ## C3 validation order
 
@@ -26,8 +26,6 @@ The implementation uses the first option, keeping the gate available for the aut
 
 ## Remaining production work
 
-Simplify the production lifecycle and generalize hardware format selection.  Integrate compatibility into the existing app UI and boot lifecycle.  Validate capture, then expand testing across firmware versions and USB devices.
-
-Investigate other stock ALSA schemas and LG lifecycle layouts through capability checks, then integrate the session with the app and its owner model.  Keep Automatic behavior, stock Native LG, experimental Native LG with ALSA compatibility, and the Audio copier distinct.  Native modes use a single output.  The copier can play primary and USB outputs together.  Automatic selection should only choose a backend that needs a restart with prior explicit consent.  Keep session supervision and reboot recovery separate from future boot activation.
+Phase 3 documents the [production lifecycle and implementation sequence](lifecycle.md).  Next, build and test explicit enable, Off and recovery with no additional recurring supervision.  Integrate the four backend choices into the existing app UI after lifecycle validation.  Generalize hardware format selection, verify capture and expand testing across firmware versions and USB devices.  Investigate other stock ALSA schemas and LG service layouts through capability checks.
 
 For eventual boot support, reuse the app's asynchronous `50-usb-audio` startup hook and `apply` lifecycle where practical.  Avoid adding startup delays, parallel hooks, daemon-reloads or disruption to Hearth.
