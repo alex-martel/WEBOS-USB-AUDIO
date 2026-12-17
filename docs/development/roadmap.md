@@ -4,7 +4,7 @@ Continue on `feat/alsa-native-compat` in [draft PR #2](https://github.com/alex-m
 
 ## Current review
 
-The manual service controller is experimental and available from a development checkout.  Preserve `d3ba47e5b4c94c869c15f1a2bc051419a3631725` as the known-good manual-session checkpoint and `3d481f22c7b5bd5509ce4eb01ae4e48b9dac7743` as the hardware checkpoint for the `/tmp` runtime, disconnect disarm, LG fallback, serial-less reauthorization and manually recovered playback.  The new invocation-scoped first-open rule awaits independent review and an owner-run C3 trial.
+The manual service controller is experimental and available from a development checkout.  The latest hardware-validated checkpoint is `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753`.  All C3 regressions passed, including three natural unplug/reconnect cycles with automatic eARC fallback and audible USB recovery.  Preserve `d3ba47e5b4c94c869c15f1a2bc051419a3631725` as the known-good manual-session checkpoint and `3d481f22c7b5bd5509ce4eb01ae4e48b9dac7743` as the hardware checkpoint for the `/tmp` runtime, disconnect disarm, LG fallback, serial-less reauthorization and manually recovered playback.
 
 ## Reconnect design review and implementation
 
@@ -12,7 +12,7 @@ The manual service controller is experimental and available from a development c
 - **Holding the previous Sound Out needs a reliable hold before the PCM open.** The existing Luna helpers can get, subscribe to and change Sound Out.  The reviewed behaviour gives no way to veto LG's initial auto-selection or to tell it from every deliberate user selection.  Polling or reacting to a notification would still race LG.  Toggling the native flag to delay discovery would add profile changes and ordering to test.
 - **Keep a route cycle as a fallback.** A single real transition worked in the owner's test.  If first-open compatibility cannot be made reliable, consider it only for a confirmed stalled reconnect with USB still selected and a known prior non-USB route.  Give initialization time, preserve later user selections and mute state, and use the existing volume precautions.  An idle or paused stream alone is insufficient evidence of a stall.  Manual switching remains available when the controller cannot safely distinguish the cases.
 
-An isolated libasound 1.2.14 experiment passed nine modeled resolutions using one gate file throughout.  First lookups at the old and a changed index after reconnect resolved to the constrained playback plug.  An absent card, different card ID or driver, unrelated PCM device and different invocation resolved to raw hardware.  Capture stayed inline hardware.  The fixture modeled card-control results and resolved ALSA definitions without opening a hardware PCM.  Review the compatibility boundary, then test whether LG naturally opens and negotiates the plug on the C3's first reconnect.
+An isolated libasound 1.2.14 experiment passed nine modeled resolutions using one gate file throughout.  First lookups at the old and a changed index after reconnect resolved to the constrained playback plug.  An absent card, different card ID or driver, unrelated PCM device and different invocation resolved to raw hardware.  Capture stayed inline hardware.  The fixture modeled card-control results and resolved ALSA definitions without opening a hardware PCM.  The owner subsequently verified automatic playback recovery on the C3 at `b44e0f0`.
 
 The implementation uses the first option, keeping the gate available for the authorized invocation through reconnects.  Runtime supervision checks the two invocation IDs and expected PCM, while full service and mapped-library checks stay around activation and restoration.  A later change can evaluate the existing Sound Out subscription for observation.  The current foreground loop also checks the session limit and handles Ctrl+C restoration.
 
@@ -24,7 +24,9 @@ The implementation uses the first option, keeping the gate available for the aut
 4. Reconnect the Nova 7P on the same port and let LG select the output.  Record whether PCM goes directly to `RUNNING` at the expected format and whether playback is audible without manual switching.  Compare both service invocations across the trial.  Review changed-index, unrelated-device, unsupported-format, idle, pause, deliberate output changes and unexpected restart cases before broader testing.
 5. Leave active-session power loss, uninstall/update during a trial and other TV models for later review.  The earlier reboot observation applies only with native USB already off.  There is no automatic boot activation.
 
-## After hardware acceptance
+## Remaining production work
+
+Simplify the production lifecycle and generalize hardware format selection.  Integrate compatibility into the existing app UI and boot lifecycle.  Validate capture, then expand testing across firmware versions and USB devices.
 
 Investigate other stock ALSA schemas and LG lifecycle layouts through capability checks, then integrate the session with the app and its owner model.  Keep Automatic behavior, stock Native LG, experimental Native LG with ALSA compatibility, and the Audio copier distinct.  Native modes use a single output.  The copier can play primary and USB outputs together.  Automatic selection should only choose a backend that needs a restart with prior explicit consent.  Keep session supervision and reboot recovery separate from future boot activation.
 

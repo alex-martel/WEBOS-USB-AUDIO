@@ -24,11 +24,17 @@ This is the known-good hardware checkpoint for the manual session.  Linux record
 
 ### December 17, 2026 hotplug checkpoint
 
-The owner tested `3d481f22c7b5bd5509ce4eb01ae4e48b9dac7743` on the same C3.  Preflight and activation passed with `/tmp/ua-alsa`.  Activation and restoration showed no visible flicker.  Native USB playback and remote volume worked, and eARC playback worked after restoration.  Disconnect disarmed the gate and LG fell back to eARC.  Same-port reconnect dynamically reauthorized the Nova 7P without a usable serial.  Audible playback returned after manually switching eARC to USB, with the same PCM owner PID as before disconnect.  Capture and automatic playback recovery remain unvalidated.
+The owner tested `3d481f22c7b5bd5509ce4eb01ae4e48b9dac7743` on the same C3.  Preflight and activation passed with `/tmp/ua-alsa`.  Activation and restoration showed no visible flicker.  Native USB playback and remote volume worked, and eARC playback worked after restoration.  Disconnect disarmed the gate and LG fell back to eARC.  Same-port reconnect dynamically reauthorized the Nova 7P without a usable serial.  Audible playback returned after manually switching eARC to USB, with the same PCM owner PID as before disconnect.  Automatic playback recovery did not work at this checkpoint.
 
 After reconnect and automatic USB selection, PCM owner PID 8689 was in `OPEN` with `no setup`, zero hardware and application pointers, and an unmuted 30% mixer.  After eARC to USB, owner 8689 was `RUNNING` at S24_3LE, stereo, 48000 Hz, MMAP_INTERLEAVED, with period size 1024 and buffer size 16384.  The mixer settings stayed the same and playback was audible.  A targeted USB add event and reapplying USB Sound Out failed to restore audio.  Both manual and Luna-driven eARC to USB switching recovered audio without another service restart.
 
 The leading explanation is that audiooutputd opens the raw PCM while the gate is disarmed and retains that unconfigured handle after reauthorization.  The snapshots and successful route change support the explanation.  The exact order of LG's open and the gate write remains inferred.
+
+### Invocation-scoped reconnect hardware checkpoint
+
+All owner-run C3 regression tests passed at `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753`.  Initial native playback was audible.  Three natural unplug/reconnect cycles fell back to eARC and resumed audible USB playback automatically, with no manual routing intervention or additional service restarts.  Pause and resume, manual Sound Out switching, remote volume, flicker-free activation and restoration, and normal eARC after restoration also passed.
+
+All four PCM verification messages reported owner PID 10095, S24_3LE, stereo, 48000 Hz and MMAP_INTERLEAVED access.  The invocation-scoped rule made conversion available at PCM open and eliminated the previously observed reconnect race on this C3 setup.  Capture and broader firmware and device validation remain open.
 
 The interposer's hardware checkpoint at `948a4b4` was separate.  Its endpoint rules, paired restart consent, scope checks, safe volume handback and targeted rediscovery informed this controller.  The old launch overrides, custom loader and binaries were specific to the interposer.  Its manager reload independently caused flicker with Hearth foreground.  The reviewed interposer head `4d4b319` has no hardware result.
 
@@ -44,7 +50,7 @@ The root SSH session inherited LG's BSP library search path.  The dependency che
 
 Read-only preflight at `07c7401519d140c6a939df477331c601b86b9ac9` stopped before activation.  The C3's `/run` had changed from root-owned mode 755 to UID 6089, GID 5000, mode 555 during normal operation.  SSH, PID 1 and audiooutputd saw the same metadata.  The reason for the change is unknown.  The four reviewed ALSA hashes still matched and the owner found no custom configuration or active experimental session.
 
-The owner confirmed that `/tmp` is a writable root-owned tmpfs with mode 1777.  The experimental controller now uses `/tmp/ua-alsa` for its private lock and session state.  This keeps it separate from the app's removable `/tmp/usb-audio` directory.  The fixture models the changed `/run` metadata and verifies that read-only preflight leaves the runtime absent, that conflicting paths are rejected and that the lock inode survives restoration.  The controller reports earlier `/run` recovery state for review.  Hotplug validation on the TV is still pending.
+The owner confirmed that `/tmp` is a writable root-owned tmpfs with mode 1777.  The experimental controller now uses `/tmp/ua-alsa` for its private lock and session state.  This keeps it separate from the app's removable `/tmp/usb-audio` directory.  The fixture models the changed `/run` metadata and verifies that read-only preflight leaves the runtime absent, that conflicting paths are rejected and that the lock inode survives restoration.  The controller reports earlier `/run` recovery state for review.  The subsequent `3d481f2` trial validated the new runtime directory on the TV.
 
 ## Why the authorization changed
 
