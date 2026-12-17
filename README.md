@@ -330,7 +330,7 @@ Turned on over SSH, it's listed as turned on by **SSH**, and only `off` over SSH
 
 ## Native USB Audio Compatibility via ALSA
 
-On the C3, the experimental backend played directly to a USB headset that needs format conversion and recovered playback across natural reconnects.  A development checkout offers a standalone probe, a foreground diagnostic session and explicit app commands for enabling, disabling and recovering compatibility.  The explicit app lifecycle awaits owner-run hardware validation.  See the [C3 trial results, commands and recovery procedure](alsa/README.md).
+On the C3, the experimental backend played directly to a USB headset that needs format conversion and recovered playback across natural reconnects.  A development checkout offers a standalone probe, a foreground diagnostic session and explicit app commands.  Those commands now discover the endpoint, retain stock native playback when the native parameters are supported, and use ALSA negotiation when conversion is needed.  The updated app lifecycle awaits owner-run hardware validation.  See the [C3 trial results, commands and recovery procedure](alsa/README.md).
 
 ## FAQ
 

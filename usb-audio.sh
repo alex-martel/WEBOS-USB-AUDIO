@@ -49,7 +49,7 @@
 #                     sound output, the last start
 #   check [--json]    read-only: would "on" work on this TV, and why not
 #   on                turn on now and at every start (adds the startup hook)
-#   on --alsa --accept-audio-restarts CARD INDEX  explicit C3 compatibility
+#   on --alsa --accept-audio-restarts  explicit native compatibility when needed
 #   off               sound back to the previous output, then turn off and
 #                     remove the hook (kept on while another app wants it)
 #   off --accept-audio-restarts  turn off or recover app-owned ALSA compatibility
@@ -537,6 +537,10 @@ note_prev() {
 
 # ------------------------------------------------------------- the device
 
+usb_card_entries() {
+    awk '/USB-Audio/ && $1 ~ /^[0-9]+$/ { n=$1; sub(/.*USB-Audio - /, ""); print n, $0 }' "$ASOUND/cards"
+}
+
 # DEV_CARD, DEV_NAME, DEV_CH, DEV_RATES, DEV_PLAYING for the first USB card,
 # and DEV_FORMATS (its playback formats) with DEV_S16 (1: it takes 16-bit).
 # LG's own USB output only ever sends 16-bit (S16_LE), so a device without
@@ -544,10 +548,10 @@ note_prev() {
 device() {
     DEV_CARD='' DEV_NAME='' DEV_CH='' DEV_RATES='' DEV_PLAYING='' DEV_FORMATS='' DEV_S16=''
     [ -f "$ASOUND/cards" ] || return 1
-    _dv=$(awk '/USB-Audio/ { n = $1; sub(/.*USB-Audio - /, ""); print n; print; exit }' "$ASOUND/cards")
+    _dv=$(usb_card_entries | awk 'NR == 1')
     [ -n "$_dv" ] || return 1
-    DEV_CARD=$(printf '%s\n' "$_dv" | awk 'NR == 1')
-    DEV_NAME=$(printf '%s\n' "$_dv" | awk 'NR == 2')
+    DEV_CARD=${_dv%% *}
+    DEV_NAME=${_dv#* }
     _cd="$ASOUND/card$DEV_CARD"
     if [ -f "$_cd/stream0" ]; then
         DEV_CH=$(awk '/^Playback:/ { p = 1; next } /^Capture:/ { p = 0 } p && /Channels:/ && !c { c = $2 } END { print c }' "$_cd/stream0")
@@ -1681,7 +1685,7 @@ cmd_on() {
     _ow=${1:-$(default_owner)}
     is_root || die "$(why root)"
     alsa_recovery_pending && die "Turn off ALSA compatibility before changing backends."
-    _want=$(cget output)
+    _want=${2:-$(cget output)}
     if [ "$_want" = copy ]; then copy_on "$_ow"; return 0; fi
     if [ -z "$_want" ] && ! check_all && copy_check; then copy_on "$_ow"; return 0; fi
     # A plugged-in device that doesn't take 16-bit can't play LG's output
@@ -2175,10 +2179,11 @@ case "${1:-}" in
     output|set) alsa_recovery_pending && die "Turn off ALSA compatibility before changing backends." ;;
 esac
 if [ "${1:-}:${2:-}" = on:--alsa ]; then
-    [ "$#" = 5 ] && [ "$3" = --accept-audio-restarts ] ||
-        die "Usage: sh usb-audio.sh on --alsa --accept-audio-restarts CARD INDEX"
+    { [ "$#" = 3 ] || [ "$#" = 5 ]; } && [ "${3:-}" = --accept-audio-restarts ] ||
+        die "Usage: sh usb-audio.sh on --alsa --accept-audio-restarts [CARD INDEX]"
     alsa_load || die "ALSA compatibility requires its development checkout."
-    cmd_alsa_app on "$4" "$5"
+    shift 3
+    cmd_alsa_app on "$@"
     exit $?
 fi
 if [ "${1:-}:${2:-}" = off:--accept-audio-restarts ]; then

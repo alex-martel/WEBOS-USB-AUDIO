@@ -114,6 +114,13 @@ CONFIG
 authorize() {
     invocation "$1" || fail "Invalid invocation ID."
     card_name "$2" || fail "Invalid authorized card."
+    case "${3:-fixed}" in
+        auto) slave_params='' ;;
+        fixed) slave_params='format S24_3LE
+            channels 2
+            rate 48000' ;;
+        *) fail "Invalid ALSA negotiation mode." ;;
+    esac
     cat <<CONFIG
 !ua_alsa_gate {
  i$1 {
@@ -137,9 +144,7 @@ authorize() {
     playback.pcm {
         type plug
         slave {
-            format S24_3LE
-            channels 2
-            rate 48000
+            $slave_params
             pcm { type hw card "$2" device 0 subdevice \$SUBDEV }
         }
     }
@@ -151,9 +156,60 @@ CONFIG
 
 disarm() { printf '%s\n' '!ua_alsa_gate {}'; }
 
-# Only exercise the playback layout observed in the trial.
+# Classify the reviewed native application tuple within one playback
+# alternate setting. Ignore the live-status header and capture formats.
+playback_profile() {
+    awk -v mode="$2" '
+        function finish() {
+            if (!block) return
+            blocks++
+            if (alt != 1 || fmt != 1 || ch != 1 || rates != 1 ||
+                !valid_format || !valid_channels || !valid_rates) bad=1
+            if (s16 && stereo && rate48) native=1
+            if (packed24 && stereo && only48) trial=1
+        }
+        /^Playback:$/ { playback=1; next }
+        /^Capture:$/ { finish(); block=0; playback=0; next }
+        playback && $1 == "Interface" && NF == 2 && $2 ~ /^[0-9]+$/ {
+            finish()
+            block=1; alt=fmt=ch=rates=0
+            valid_format=valid_channels=valid_rates=s16=stereo=rate48=packed24=only48=0
+        }
+        playback && block && $1 == "Altset" && NF == 2 && $2 ~ /^[0-9]+$/ { alt++ }
+        playback && block && $1 == "Format:" {
+            fmt++; valid_format=(NF >= 2)
+            for (i=2; i<=NF; i++) {
+                if ($i !~ /^[A-Z0-9_]+$/) valid_format=0
+                if ($i == "S16_LE") s16=1
+            }
+            packed24=(NF == 2 && $2 == "S24_3LE")
+        }
+        playback && block && $1 == "Channels:" {
+            ch++; valid_channels=(NF == 2 && $2 ~ /^[1-9][0-9]*$/); stereo=($2 == 2)
+        }
+        playback && block && $1 == "Rates:" {
+            rates++; only48=(NF == 2 && $2 == 48000)
+            value=$0; sub(/^[ \t]*Rates:[ \t]*/, "", value); sub(/[ \t]*$/, "", value)
+            if (value ~ /^[1-9][0-9]* - [1-9][0-9]* \(continuous\)$/) {
+                valid_rates=($2 <= $4)
+                rate48=($2 <= 48000 && $4 >= 48000)
+            } else if (value ~ /^[1-9][0-9]*(,[ \t]*[1-9][0-9]*)*$/) {
+                valid_rates=1
+                rate48=(value ~ /(^|,[ \t]*)48000(,|$)/)
+            }
+        }
+        END {
+            finish()
+            if (bad || !blocks) exit 1
+            if (mode == "fixed" && !(blocks == 1 && trial)) exit 1
+            print native ? "native" : "convert"
+        }' "$1"
+}
+
 endpoint() (
+    card_name "$1" && card_index "$2" || return 1
     card=$ASOUND/card$2
+    negotiation=${3:-fixed}
     [ "$(cat "$card/id")" = "$1" ] && [ -d "$card/pcm0p/sub0" ] || return 1
     set -- "$card"/pcm*p
     [ "$#" -eq 1 ] && [ "$1" = "$card/pcm0p" ] || return 1
@@ -162,21 +218,7 @@ endpoint() (
     case "$path" in "$SYS"/devices/*) ;; *) return 1 ;; esac
     [ "$path/subsystem" -ef "$SYS/bus/usb" ] &&
         grep -Fxq DEVTYPE=usb_interface "$path/uevent" || return 1
-    awk '
-        /^Playback:$/ { playback = 1; next }
-        /^Capture:$/ { playback = 0 }
-        playback && $1 == "Interface" && $2 != "=" { interfaces++; interface=$2 }
-        playback && $1 == "Altset" && $2 != "=" { altsets++; altset=$2 }
-        playback && $1 == "Endpoint:" { endpoints++ }
-        playback && $1 == "Format:" { formats++; format = ($0 ~ /Format:[ \t]+S24_3LE[ \t]*$/) }
-        playback && $1 == "Channels:" { channels++; stereo = ($2 == 2 && NF == 2) }
-        playback && $1 == "Rates:" { rates++; rate = ($2 == 48000 && NF == 2) }
-        END {
-            exit !(interfaces == 1 && interface ~ /^[0-9]+$/ &&
-                   altsets == 1 && altset ~ /^[0-9]+$/ && endpoints <= 1 &&
-                   formats == 1 && format && channels == 1 && stereo && rates == 1 && rate)
-        }
-    ' "$card/stream0" || return 1
+    playback_profile "$card/stream0" "$negotiation" || return 1
     # Snapshot the connection only for the initial probe and activation.
     stat -c '%d:%i' "$card" "$path" || return 1
     cat "$path/../busnum" "$path/../devnum" || return 1
@@ -186,47 +228,61 @@ endpoint() (
 # Run one fresh ALSA process. The config directory is private and temporary.
 # A successful probe gives no permission to change the service or its config.
 probe() (
-    card=$1 index=$2
+    card=$1 index=$2 negotiation=$3
     if ! card_name "$1" || ! card_index "$2"; then fail "Invalid card or index."; fi
     if ! config_path "$STOCK" || [ ! -r "$STOCK" ]; then fail "Stock ALSA config is unavailable."; fi
     [ -z "${LD_PRELOAD:-}${LD_AUDIT:-}" ] || fail "Run the probe without loader preloads or auditing."
-    before=$(endpoint "$1" "$2") || fail "USB playback endpoint does not match the trial layout."
+    before=$(endpoint "$card" "$index" "$negotiation") || fail "USB playback endpoint does not match the trial layout."
+    case "$before" in convert*) ;; *) fail "This endpoint already supports the native playback parameters." ;; esac
     id=$(tr -d '-' < "$ROOT/proc/sys/kernel/random/uuid")
     invocation "$id" || fail "Could not get a fresh invocation ID."
     umask 077
     dir=$(mktemp -d /tmp/ua-alsa-probe.XXXXXXXX) || exit 1
-    trap 'rm -f "$dir/probe.conf" "$dir/auth.conf"; rmdir "$dir"' EXIT
+    trap 'rm -f "$dir/probe.conf" "$dir/auth.conf" "$dir/setup"; rmdir "$dir"' EXIT
     trap 'exit 1' HUP INT TERM
     {
         printf '<%s>\n' "$STOCK"
         override "$1" "$dir/auth.conf"
     } > "$dir/probe.conf"
-    authorize "$id" "$1" > "$dir/auth.conf"
-    [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed before playback."
+    authorize "$id" "$1" "$negotiation" > "$dir/auth.conf"
+    [ "$(endpoint "$card" "$index" "$negotiation")" = "$before" ] || fail "USB endpoint changed before playback."
     pcm="hw:$1,0"
-    shift 2
+    shift 3
+    mmap=''
+    if [ "$negotiation" = auto ]; then mmap=1; fi
     status=0
     timeout 5 env -i LC_ALL=C HOME="$dir" XDG_CONFIG_HOME="$dir" \
         ALSA_CONFIG_DIR="${STOCK%/*}" ALSA_CONFIG_PATH="$dir/probe.conf" INVOCATION_ID="$id" \
-        "$@" -D "$pcm" -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero || status=$?
-    [ "$(endpoint "$card" "$index")" = "$before" ] || fail "USB endpoint changed during playback."
+        "$@" -D "$pcm" ${mmap:+-M} -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero 2>"$dir/setup" || status=$?
+    cat "$dir/setup" >&2
+    [ "$(endpoint "$card" "$index" "$negotiation")" = "$before" ] || fail "USB endpoint changed during playback."
+    if [ "$status" = 0 ] && [ "$negotiation" = auto ]; then
+        awk '
+            /^Plug PCM:/ { plug=1 }
+            plug && $1 == "access" && !access { access=$3 }
+            plug && $1 == "format" && !format { format=$3 }
+            plug && $1 == "channels" && !channels { channels=$3 }
+            plug && $1 == "rate" && !rate { rate=$3 }
+            END { exit !(plug && access == "MMAP_INTERLEAVED" && format == "S16_LE" && channels == 2 && rate == 48000) }
+        ' "$dir/setup" || fail "The generated plug did not verify the native application parameters."
+    fi
     exit "$status"
 )
 
 case "$#:${1:-}" in
     3:config) override "$2" "$3" ;;
-    3:authorize) authorize "$2" "$3" ;;
+    3:authorize|4:authorize) authorize "$2" "$3" "${4:-fixed}" ;;
     1:disarm) disarm ;;
-    3:endpoint)
-        if ! card_name "$2" || ! card_index "$3"; then fail "Invalid card or index."; fi
-        endpoint "$2" "$3"
+    3:endpoint|4:endpoint)
+        case "${4:-fixed}" in auto|fixed) ;; *) fail "Invalid ALSA negotiation mode." ;; esac
+        endpoint "$2" "$3" "${4:-fixed}"
         ;;
-    3:probe)
+    3:probe|4:probe)
         player=$(command -v aplay) || fail "No ALSA player found."
         config_path "$player" || fail "The ALSA player needs an absolute path."
-        probe "$2" "$3" "$player"
+        probe "$2" "$3" "${4:-fixed}" "$player"
         ;;
-    5:probe-with-loader)
+    5:probe-with-loader|6:probe-with-loader)
         if ! config_path "$4" || ! config_path "$5"; then fail "Invalid stock loader or player path."; fi
         case "${4%/*}:${4##*/}" in
             "$ROOT/lib":ld-linux*.so.*|"$ROOT/usr/lib":ld-linux*.so.*|\
@@ -234,7 +290,7 @@ case "$#:${1:-}" in
             *) fail "Invalid stock loader path." ;;
         esac
         case "$5" in "$ROOT/usr/bin/aplay"|"$ROOT/bin/aplay") ;; *) fail "Invalid stock player path." ;; esac
-        probe "$2" "$3" "$4" "$5"
+        probe "$2" "$3" "${6:-fixed}" "$4" "$5"
         ;;
     *) fail "Usage: compat.sh config CARD AUTH_FILE | authorize INVOCATION_ID CARD | disarm | probe CARD INDEX" ;;
 esac

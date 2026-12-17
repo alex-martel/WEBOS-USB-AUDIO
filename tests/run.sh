@@ -1647,6 +1647,56 @@ test_alsa_app_command_guards() {
     check "Sound Out untouched" is "$(sound)" tv_speaker_external_arc
 }
 
+alsa_playback_fixture() {
+    setup26
+    plug
+    _usb="$UA_ROOT/sys/devices/usb/1-1:1.0"
+    mkdir -p "$_usb" "$UA_ROOT/sys/bus/usb" "$UA_ROOT/sys/class/sound/card2" "$T/bin"
+    ln -s "$_usb" "$UA_ROOT/sys/class/sound/card2/device"
+    ln -s "$UA_ROOT/sys/bus/usb" "$_usb/subsystem"
+    printf 'DEVTYPE=usb_interface\n' > "$_usb/uevent"
+    printf 'A7P\n' > "$UA_ROOT/proc/asound/card2/id"
+    printf '1\n' > "$_usb/../busnum"
+    printf '2\n' > "$_usb/../devnum"
+    printf 'Playback:\n  Interface 1\n    Altset 1\n    Format: S16_LE\n    Channels: 2\n    Rates: 44100, 48000\n' > "$UA_ROOT/proc/asound/card2/stream0"
+    cat > "$T/bin/systemctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$UA_ROOT/.systemctl"
+exit 1
+EOF
+    chmod +x "$T/bin/systemctl"
+    export PATH="$T/bin:$PATH"
+}
+
+test_alsa_native_passthrough() {
+    alsa_playback_fixture
+    printf ' 3 [Input         ]: USB-Audio - USB Microphone\n' >> "$UA_ROOT/proc/asound/cards"
+    mkdir -p "$UA_ROOT/proc/asound/card3/pcm0c/sub0"
+    run on --alsa --accept-audio-restarts
+    check "native-capable card uses stock Native LG" is "$RC" 0
+    check "stock native flag enabled" sp_on_now
+    check "no ALSA config link" test ! -L "$UA_ROOT/home/root/.asoundrc"
+    check "no persistent ALSA ownership" test ! -e "$(DATA)/alsa-compat"
+    check "no ALSA runtime" test ! -e "$UA_ROOT/tmp/ua-alsa"
+    check "no service calls or restarts" test ! -e "$UA_ROOT/.systemctl"
+    check "no copier" test ! -e "$(DATA)/copying"
+}
+
+test_alsa_ambiguous_playback() {
+    alsa_playback_fixture
+    mkdir -p "$UA_ROOT/proc/asound/card2/pcm1p/sub0"
+    run on --alsa --accept-audio-restarts
+    check "ambiguous playback remains unselected" has "Connect exactly one USB playback endpoint"
+    rmdir "$UA_ROOT/proc/asound/card2/pcm1p/sub0" "$UA_ROOT/proc/asound/card2/pcm1p"
+    printf ' 3 [Second        ]: USB-Audio - Second USB Headset\n' >> "$UA_ROOT/proc/asound/cards"
+    mkdir -p "$UA_ROOT/proc/asound/card3/pcm0p/sub0"
+    run on --alsa --accept-audio-restarts
+    check "two playback cards remain unselected" has "Connect exactly one USB playback endpoint"
+    check "stock native flag untouched" sp_off_now
+    check "no persistent data" test ! -e "$(DATA)"
+    check "no service calls or restarts" test ! -e "$UA_ROOT/.systemctl"
+}
+
 alsa_profile_fixture() {
     setup26
     export PATH="$T/bin:$PATH"
@@ -1785,6 +1835,8 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
 done
 t alsa_session_guards_native_and_copy test_alsa_session_guards_native_and_copy
 t alsa_app_command_guards test_alsa_app_command_guards
+t alsa_native_passthrough test_alsa_native_passthrough
+t alsa_ambiguous_playback test_alsa_ambiguous_playback
 for c in alsa_profile_activation_conflict alsa_profile_ram_only alsa_profile_before_rescan \
     alsa_profile_rescan_failure alsa_profile_flag_still_enabled alsa_profile_foreign_mount alsa_profile_other_owner; do
     t "$c" "test_$c"

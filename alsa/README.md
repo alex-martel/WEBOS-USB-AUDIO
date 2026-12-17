@@ -6,18 +6,18 @@ The development checkout provides app commands for persistent manual enablement,
 
 ## Explicit app lifecycle
 
-**Owner-run only after independent review.**  The current path is for the reviewed C3 environment and accepts one exclusive SSH owner.  Keep the compatible development checkout available through Off.  Start with eARC selected, gains low, the copier and native USB off, the Nova 7P attached and no other USB Audio owner or startup hook.  Check the live card ID and index in `/proc/asound/cards`.  The example uses card `A7P` at index `2`.
+**Owner-run only after independent review.**  The conversion path is for the reviewed C3 environment and accepts one exclusive SSH owner.  Keep the compatible development checkout available through Off.  Start with eARC selected, gains low, the copier and native USB off, one USB playback endpoint attached and no other USB Audio owner or startup hook.  The app discovers the card ID and index.  One capture-only USB card can coexist with it.  Selection stops if several USB playback endpoints are present or the chosen endpoint cannot be established as device 0.  The diagnostic examples below use card `A7P` at index `2`.
 
 ```sh
 sh usb-audio.sh alsa-session check A7P 2 fbcae1033c90a32bbda2d88296ba104ee0527dcbe2fec4380b1cee65f895b89c
-sh usb-audio.sh on --alsa --accept-audio-restarts A7P 2
+sh usb-audio.sh on --alsa --accept-audio-restarts
 sh usb-audio.sh status
 sh usb-audio.sh status --json
 sh usb-audio.sh use
 sh usb-audio.sh off --accept-audio-restarts
 ```
 
-`on` checks the reviewed C3 configuration, runs the standalone probe and returns after one verified paired service restart and the initial targeted USB discovery.  `status --json` reports `alsaCompatibility.state` and `detail`.  **Armed** means the rule is available to matching opens, even with no USB card attached.  **Stale** means a service invocation changed.  **Recovery needed** means ownership, service state or transaction completion could not be verified.  `use` refuses stale or uncertain compatibility.  The app's regular Sound Out watcher handles its usual routing tasks.  Closing the invoking shell ends no session, and there is no expiry, ALSA monitor or boot authorization.
+`on` uses ordinary Native LG if one advertised playback alternate setting supports S16_LE stereo at 48 kHz.  That path installs no ALSA override and sends no audio service restart.  Use ordinary `off` for it.  If conversion is needed, `on` checks the reviewed C3 configuration and runs the process-local probe with the same generated plug and native application parameters.  It returns after one verified paired service restart and the initial targeted USB discovery.  `status --json` reports `alsaCompatibility.state` and `detail`.  **Armed** means the rule is available to matching opens, even with no USB card attached.  **Stale** means a service invocation changed.  **Recovery needed** means ownership, service state or transaction completion could not be verified.  `use` refuses stale or uncertain compatibility.  The app's regular Sound Out watcher handles its usual routing tasks.  Closing the invoking shell ends no session, and there is no expiry, ALSA monitor or boot authorization.
 
 Off and explicit recovery use the same command.  Off disarms new PCM opens, uses the last remembered non-USB output when handing back from USB and removes only the recorded link.  For the last owner, it removes its nonce-tagged profile mounts and verifies a successful rescan and the stock disabled flag.  This also covers activation interrupted before either the bind or rescan completed.  A failed rescan leaves the recovery record even if unmount succeeded.  Run Off again after the profile service is available.  A checked restoration restart remains necessary if services from the same boot could hold the old configuration.  The native handback uses the existing volume limit and preserves mute.  A later non-USB output selection is preserved.
 
@@ -25,11 +25,11 @@ If playback is silent, select a working Sound Out in the LG menu and review `sta
 
 ### C3 validation sequence
 
-1. Record the tested commit and firmware.  Run the read-only check and standalone probe before enabling.  Record the two service invocation IDs and the starting Sound Out and mute state.
-2. Enable and confirm the command returns with `armed` status and both invocation IDs changed once.  Verify native playback, remote volume and Hearth.  Close the invoking SSH shell, reconnect for read-only checks, and leave playback idle past the former 15-minute limit.
-3. Observe three natural USB unplug/reconnect cycles.  Check `armed` while disconnected, audible recovery, unchanged service invocation IDs, manual Sound Out and mute behavior.  Compare PCM state, owner PID and parameters while audio is running.
-4. Test Off while USB is selected and in a separate trial after selecting a non-USB output.  Verify stock playback, mute and safe volume, one restoration restart, removal of the link and record, and no compatibility startup hook.
-5. Schedule interrupted operation or unexpected service restart tests separately with the reviewer.  Verify status and `use` refuse uncertain compatibility, then exercise explicit recovery.  Active-session power loss, update, uninstall and legacy shared-owner interaction require separate review.
+1. Record the tested commit, firmware and ALSA version.  With a native-compatible device, verify explicit selection uses Native LG and leaves invocation IDs and the root ALSA configuration untouched.  Turn it off using ordinary Off.
+2. With a conversion candidate, record the playback alternate settings, starting Sound Out and mute, and both invocation IDs.  Run the generic standalone probe below and record both the application and hardware PCM setups.  Compare the Nova 7P with a second compatible USB device if available.  Review any failed or ambiguous selection before proceeding.
+3. Enable and verify `armed`, both invocation IDs changing once, audible playback, volume and Hearth.  Close the invoking SSH shell and verify continued operation, including idle and pause/resume.  Observe three natural unplug/reconnect cycles, checking `armed` while disconnected, audible recovery, unchanged invocation IDs, manual Sound Out and mute.  Record the running PCM parameters and owner PID.  Verify unrelated playback and capture independently.
+4. Test Off while USB is selected and after a deliberate switch to another output.  Verify stock playback, mute and safe volume, one restoration restart, removal of the owned link, profile mounts and record, and stock disabled native USB afterward.
+5. Review separately before inducing an interruption or service change.  Verify status and `use` refuse inactive compatibility and explicit recovery preserves unknown files.  Active-session power loss, update, uninstall and legacy shared-owner interaction require separate review.
 
 ## Standalone probe
 
@@ -37,9 +37,10 @@ The owner can test a single player process with eARC selected, gains low, the co
 
 ```sh
 sh alsa/compat.sh probe A7P 2
+sh alsa/compat.sh probe A7P 2 auto
 ```
 
-Read the verbose output for a plug PCM accepting S16_LE and a stereo S24_3LE hardware leg at 48 kHz.  A successful exit is insufficient evidence of the hardware format.  The standalone probe uses only process-local ALSA config.  The `config`, `authorize` and `disarm` commands print config fragments for tests and inspection.
+The first command uses the original fixed trial settings.  The second uses the app's unconstrained hardware leg and checks the plug's S16_LE, stereo, 48 kHz MMAP application setup.  Read the verbose output separately for the negotiated hardware format, channel count and rate.  The standalone probe uses only process-local ALSA config and does not verify native audible playback.  The `config`, `authorize` and `disarm` commands print config fragments for tests and inspection.
 
 ## Experimental service session
 

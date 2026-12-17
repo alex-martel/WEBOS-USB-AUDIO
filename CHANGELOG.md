@@ -11,6 +11,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - The experimental session keeps format conversion available for matching USB playback opens across reconnects.
 - The experimental controller uses a private directory under `/tmp` so changes to `/run` permissions do not block preflight.
 - Added explicit ALSA compatibility enable, status, Off and recovery commands for the reviewed C3 from a development checkout.
+- Explicit ALSA activation discovers the USB playback endpoint, leaves native-compatible playback on the stock path, and lets ALSA negotiate the hardware parameters when conversion is needed.
 
 ## [1.3.0] - 2026-12-15
 

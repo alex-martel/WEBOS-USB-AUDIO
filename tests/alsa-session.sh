@@ -122,6 +122,7 @@ setup() {
     }
     alsa_endpoint() {
         [ "$(alsa_find_index)" = "$alsa_index" ] || return 1
+        if [ -f "$R/app-test" ]; then printf 'convert\n'; fi
         cat "$R/endpoint" "$R/interface"
     }
     alsa_idle_native() { [ "$(sound_get)" = external_arc ] && [ -z "$(owners)" ]; }
@@ -158,7 +159,9 @@ setup() {
     sh() {
         if [ "$2" = probe-with-loader ]; then
             [ "$5" = "$R/lib/ld-linux.so.3" ] && [ "$6" = "$R/usr/bin/aplay" ] || return 1
+            if [ -f "$R/app-test" ] && [ "$7" != auto ]; then return 1; fi
             record probe
+            [ ! -f "$R/fail-probe" ]
         else command sh "$@"; fi
     }
 }
@@ -701,6 +704,15 @@ app_case() (
         check missing "$ALSA_RECORD"
         return 0
     fi
+    if [ "$case_name" = app-probe-fails ]; then
+        : > "$R/fail-probe"
+        if cmd_alsa_app on; then die "Accepted a failed conversion probe."; fi
+        check expect_trace probe
+        check missing "$alsa_link"
+        check missing "$ALSA_RECORD"
+        check missing "$ALSA_SESSION"
+        return 0
+    fi
     if [ "$case_name" = app-activation-uncertain ]; then
         : > "$R/fail-activation"
         if cmd_alsa_app on A7P 2; then die "Accepted a failed activation restart."; fi
@@ -839,7 +851,7 @@ watch-start'
 
 for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route \
     app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
-    app-reboot app-conflict app-replaced-link app-other-owner app-restore-uncertain; do
+    app-reboot app-conflict app-probe-fails app-replaced-link app-other-owner app-restore-uncertain; do
     app_case "$app_test"
     passed=$((passed + 1))
     printf 'ok   %s\n' "$app_test"
