@@ -161,25 +161,38 @@ endpoint() (
     case "$path" in "$SYS"/devices/*) ;; *) return 1 ;; esac
     [ "$path/subsystem" -ef "$SYS/bus/usb" ] &&
         grep -Fxq DEVTYPE=usb_interface "$path/uevent" || return 1
-    awk '
+    layout=$(awk '
         /^Playback:$/ { playback = 1; next }
         /^Capture:$/ { playback = 0 }
-        playback && $1 == "Altset" && $2 != "=" { altsets++ }
+        playback && $1 == "Interface" && $2 != "=" { interfaces++; interface=$2 }
+        playback && $1 == "Altset" && $2 != "=" { altsets++; altset=$2 }
+        playback && $1 == "Endpoint:" {
+            endpoints++
+            for (i=2; i<=NF; i++) endpoint=endpoint (i==2 ? "" : " ") $i
+        }
         playback && $1 == "Format:" { formats++; format = ($0 ~ /Format:[ \t]+S24_3LE[ \t]*$/) }
         playback && $1 == "Channels:" { channels++; stereo = ($2 == 2 && NF == 2) }
         playback && $1 == "Rates:" { rates++; rate = ($2 == 48000 && NF == 2) }
-        END { exit !(altsets == 1 && formats == 1 && format && channels == 1 && stereo && rates == 1 && rate) }
-    ' "$card/stream0" || return 1
+        END {
+            if (!(interfaces == 1 && interface ~ /^[0-9]+$/ &&
+                  altsets == 1 && altset ~ /^[0-9]+$/ && endpoints <= 1 &&
+                  formats == 1 && format && channels == 1 && stereo && rates == 1 && rate)) exit 1
+            print interface ":" altset ":" endpoint
+        }
+    ' "$card/stream0") || return 1
     vendor=$(cat "$path/../idVendor") || return 1
     product=$(cat "$path/../idProduct") || return 1
-    serial=$(cat "$path/../serial" 2>/dev/null) || serial=''
-    # The first line survives re-enumeration. An absent or unusable serial
-    # leaves it empty, so this endpoint can only be authorized at start.
+    [ -n "$vendor" ] && [ -n "$product" ] || return 1
+    serial=''
+    if [ -e "$path/../serial" ]; then serial=$(cat "$path/../serial") || return 1; fi
+    # An empty serial is a compatibility match on the same port, with
+    # the same device IDs and playback layout.
     case "$serial" in
-        ''|*[!A-Za-z0-9._-]*) printf '\n' ;;
-        *[!0]*) printf '%s:%s:%s\n' "$vendor" "$product" "$serial" ;;
-        *) printf '\n' ;;
+        *[!A-Za-z0-9._-]*) serial='' ;;
+        *[!0]*) ;;
+        *) serial='' ;;
     esac
+    printf '%s:%s:%s:%s\n' "$vendor" "$product" "$serial" "$layout"
     stat -c '%d:%i' "$card" "$path" || return 1
     printf '%s\n' "$vendor" "$product"
     cat "$path/../busnum" "$path/../devnum" || return 1

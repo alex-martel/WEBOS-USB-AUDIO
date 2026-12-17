@@ -295,7 +295,8 @@ alsa_endpoint() {
         sh "$alsa_compat" endpoint "$alsa_card" "${1:-$alsa_index}"
 }
 
-# Compare the serial, vendor and product together with the port/interface.
+# Compare the vendor/product, optional serial and playback layout together
+# with the port/interface.
 # The connection snapshot also carries volatile device numbers and inodes.
 alsa_reconnect_identity() {
     printf '%s\n' "$1" | awk 'NR == 1 { id=$0 } END { if (id != "" && NR > 1) print id "\n" $0 }'
@@ -486,7 +487,7 @@ alsa_poll_endpoint() {
         return 0
     fi
     [ "$(alsa_running)" = "$alsa_active" ] || die "The audio service changed during reauthorization."
-    alsa_index=$next_index alsa_target=$next_target
+    alsa_index=$next_index alsa_target=$next_target alsa_pcm_reported=''
     say "USB endpoint reauthorized (ALSA card $alsa_index)."
 }
 

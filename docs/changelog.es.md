@@ -9,6 +9,7 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 - La comprobación experimental del C3 admite las bibliotecas en un sistema de archivos superpuesto y la ruta de búsqueda de bibliotecas de la sesión SSH de fábrica.
 - La sesión experimental permite que la salida USB esté inactiva y muestra una sola vez los datos del primer PCM en reproducción que se verifica.
 - La sesión experimental sigue abierta tras desconectar el dispositivo USB y puede volver a autorizarlo si coincide y se conecta al mismo puerto.
+- La sesión puede volver a autorizar un dispositivo sin número de serie USB utilizable si coinciden los identificadores y la configuración de reproducción en el mismo puerto.  El diagnóstico de PCM vuelve a aparecer una vez tras la nueva autorización.
 
 ## [1.3.0] - 2026-12-15
 

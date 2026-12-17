@@ -29,7 +29,7 @@ setup() {
     printf '1\n' > "$R/invocation"
     printf '1\n' > "$R/endpoint"
     printf '2\n' > "$R/index"
-    printf '1234:5678:unit123\n' > "$R/endpoint-id"
+    printf '1234:5678:unit123:1:1:0x05\n' > "$R/endpoint-id"
     printf '%s\n' "$R/sys/devices/trial/interface" > "$R/interface"
     : > "$R/trace"
     digest=$(sha256sum "$stock" | awk '{print $1}')
@@ -136,8 +136,11 @@ run_case() {
         manual-route)
             alsa_monitor() { printf 'tv_speaker\n' > "$R/route"; }
             ;;
-        disconnect|reconnect|renumber|replacement|other-port|incompatible|ambiguous|serial-less|restart-detached)
-            if [ "$case_name" = serial-less ]; then printf '\n' > "$R/endpoint-id"; fi
+        disconnect|reconnect|renumber|replacement|other-port|incompatible|ambiguous|serial-less|serial-less-product|serial-less-layout|lost-serial|restart-detached)
+            case "$case_name" in
+                serial-less*) printf '1234:5678::1:1:0x05\n' > "$R/endpoint-id" ;;
+            esac
+            if [ "$case_name" = serial-less ]; then pcm_fixture 2 S24_3LE 2 48000; fi
             samples=0
             sleep() {
                 samples=$((samples + 1))
@@ -156,7 +159,10 @@ run_case() {
                             *) printf '2\n' > "$R/index" ;;
                         esac
                         case "$case_name" in
-                            replacement) printf '1234:5678:unit456\n' > "$R/endpoint-id" ;;
+                            replacement) printf '1234:5678:unit456:1:1:0x05\n' > "$R/endpoint-id" ;;
+                            serial-less-product) printf '1234:4321::1:1:0x05\n' > "$R/endpoint-id" ;;
+                            serial-less-layout) printf '1234:5678::1:2:0x05\n' > "$R/endpoint-id" ;;
+                            lost-serial) printf '1234:5678::1:1:0x05\n' > "$R/endpoint-id" ;;
                             other-port) printf '%s\n' "$R/sys/devices/other/interface" > "$R/interface" ;;
                             incompatible) : > "$R/incompatible" ;;
                             restart-detached) printf '3\n' > "$R/invocation" ;;
@@ -164,7 +170,7 @@ run_case() {
                         ;;
                     3)
                         case "$case_name" in
-                            reconnect|renumber)
+                            reconnect|renumber|serial-less)
                                 index=$(cat "$R/index")
                                 check grep -Fq "i00000000000000000000000000000002.\"$index\" {" "$ALSA_SESSION/gate.conf"
                                 if [ "$case_name" = renumber ] && grep -Fq 'i00000000000000000000000000000002."2" {' "$ALSA_SESSION/gate.conf"; then
@@ -174,9 +180,13 @@ run_case() {
                             *) check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf" ;;
                         esac
                         check test "$(sound_get)" = external_arc
+                        if [ "$case_name" = serial-less ]; then
+                            # The owner selects USB after fallback, once the new gate is live.
+                            printf 'usb_speaker\n' > "$R/route"
+                        fi
                         ;;
                 esac
-                if [ "$samples" -lt 4 ]; then printf '909.00 0.00\n'
+                if [ "$samples" -lt 5 ]; then printf '909.00 0.00\n'
                 else printf '910.00 0.00\n'; fi > "$R/proc/uptime"
             }
             ;;
@@ -239,15 +249,20 @@ run_case() {
             check grep -Fq 'ALSA compatibility is disarmed.' "$R/output"
             check expect_trace "$trace_recovery"
             ;;
-        disconnect|reconnect|renumber|replacement|other-port|incompatible|ambiguous|serial-less|restart-detached)
+        disconnect|reconnect|renumber|replacement|other-port|incompatible|ambiguous|serial-less|serial-less-product|serial-less-layout|lost-serial|restart-detached)
             if [ "$case_name" = restart-detached ]; then check test "$rc" = 1
             else check test "$rc" = 0; fi
             check test "$(grep -c 'ALSA compatibility is disarmed.' "$R/output")" = 1
             case "$case_name" in
-                reconnect|renumber) check test "$(grep -c 'USB endpoint reauthorized' "$R/output")" = 1 ;;
+                reconnect|renumber|serial-less) check test "$(grep -c 'USB endpoint reauthorized' "$R/output")" = 1 ;;
                 *) if grep -q 'USB endpoint reauthorized' "$R/output"; then die "Unexpected reauthorization."; fi ;;
             esac
-            check expect_trace "$(printf '%s\n' "$trace_recovery" | awk '$1!="handback"')"
+            if [ "$case_name" = serial-less ]; then
+                check test "$(grep -c '^Running USB PCM verified' "$R/output")" = 2
+                check expect_trace "$trace_recovery"
+            else
+                check expect_trace "$(printf '%s\n' "$trace_recovery" | awk '$1!="handback"')"
+            fi
             ;;
         pcm-idle)
             check test "$rc" = 0
@@ -326,7 +341,8 @@ activation-restart'
 }
 
 for test in success manual-route endpoint-changes unexpected-restart udev-fails profile-fails interrupted \
-    disconnect reconnect renumber replacement other-port incompatible ambiguous serial-less restart-detached \
+    disconnect reconnect renumber replacement other-port incompatible ambiguous serial-less \
+    serial-less-product serial-less-layout lost-serial restart-detached \
     pcm-idle pcm-valid pcm-thread-owner pcm-wrong-owner pcm-bad-format pcm-bad-channels pcm-bad-rate \
     restart-fails restore-fails dangling user-config scope-changed; do
     (run_case "$test")

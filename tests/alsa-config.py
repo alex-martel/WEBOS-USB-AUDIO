@@ -193,6 +193,7 @@ class Probe(unittest.TestCase):
   Altset 1
   Format: S24_3LE
   Channels: 2
+  Endpoint: 0x05 (5 OUT) (ASYNC)
   Rates: 48000
 Capture:
   Format: S16_LE
@@ -264,16 +265,21 @@ exit "$(cat "${0%/*}/result")"
             return subprocess.check_output(["sh", SCRIPT, "endpoint", CARD, INDEX],
                                            env=self.env, text=True)
 
-        self.assertEqual(endpoint().splitlines()[0], "")
+        serial_less = endpoint().splitlines()[0]
+        self.assertEqual(serial_less, "1234:5678::1:1:0x05 (5 OUT) (ASYNC)")
+        (self.usb / "serial").write_text("00000000\n")
+        self.assertEqual(endpoint().splitlines()[0], serial_less)
         (self.usb / "serial").write_text("unit123\n")
         before = endpoint()
-        self.assertEqual(before.splitlines()[0], "1234:5678:unit123")
+        self.assertEqual(before.splitlines()[0], "1234:5678:unit123:1:1:0x05 (5 OUT) (ASYNC)")
         (self.usb / "devnum").write_text("4\n")
         after = endpoint()
         self.assertNotEqual(before, after)
         self.assertEqual(before.splitlines()[0], after.splitlines()[0])
         (self.usb / "serial").write_text("unit456\n")
-        self.assertEqual(endpoint().splitlines()[0], "1234:5678:unit456")
+        self.assertEqual(endpoint().splitlines()[0], "1234:5678:unit456:1:1:0x05 (5 OUT) (ASYNC)")
+        self.stream.write_text(self.stream.read_text().replace("Altset 1", "Altset 2"))
+        self.assertEqual(endpoint().splitlines()[0], "1234:5678:unit456:1:2:0x05 (5 OUT) (ASYNC)")
 
     def test_probe_sanitizes_stock_ssh_path(self):
         self.env["LD_LIBRARY_PATH"] = "/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib"
