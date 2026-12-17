@@ -452,6 +452,8 @@ printf 'ok   legacy_storage\n'
     reviewed=$(sha256sum "$stock" "$R/etc/asound.conf" "$targets/50-pulseaudio.conf" \
         "$targets/99-pulseaudio-default.conf" | awk '{printf "%s ", $1}')
     alsa_reviewed_c3() { printf '%s\n' "$reviewed"; }
+    # The profile checks below consume the digest inside this test subshell.
+    # shellcheck disable=SC2030
     alsa_digest=$digest
     check alsa_stock_matches
     check alsa_config_clear
