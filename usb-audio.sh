@@ -116,8 +116,10 @@ KEEP_BACKUPS="${UA_KEEP_BACKUPS:-3}"
 HOOK="$R/var/lib/webosbrew/init.d/50-usb-audio"
 # Per-start files, in RAM, in a folder only root can write
 RUN="$R/tmp/usb-audio"
-# Manual ALSA experiments use a separate per-boot session.
-ALSA_SESSION="$R/run/ua-alsa-session"
+# Keep manual ALSA state outside the app's removable runtime directory.
+ALSA_RUNTIME="$R/tmp/ua-alsa"
+ALSA_SESSION="$ALSA_RUNTIME/session"
+ALSA_LEGACY_SESSION="$R/run/ua-alsa-session"
 # Updating this app: the last check, the install's state and log
 UPD="$RUN/self-update"
 RELEASES="${UA_RELEASE_BASE:-https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/releases}"
@@ -2073,7 +2075,8 @@ mode
 
 case "${1:-}" in
     on|off|use|apply|output|set)
-        if [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then
+        if [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ] ||
+            [ -e "$ALSA_LEGACY_SESSION" ] || [ -L "$ALSA_LEGACY_SESSION" ]; then
             die "Restore the experimental ALSA session before changing USB Audio settings."
         fi
         ;;

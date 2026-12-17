@@ -4,7 +4,7 @@ Continue on `feat/alsa-native-compat` in [draft PR #2](https://github.com/alex-m
 
 ## Current review
 
-The manual service controller is experimental and available from a development checkout.  Preserve `d3ba47e5b4c94c869c15f1a2bc051419a3631725` as the known-good hardware checkpoint.  The owner passed nine C3 functional tests on December 17, 2026, including native PCM verification, remote volume, idle and pause, both USB/eARC switches, and flicker-free Ctrl+C restoration.  The new hotplug path needs independent review and an owner-run trial.
+The manual service controller is experimental and available from a development checkout.  Preserve `d3ba47e5b4c94c869c15f1a2bc051419a3631725` as the known-good hardware checkpoint.  The owner passed nine C3 functional tests on December 17, 2026, including native PCM verification, remote volume, idle and pause, both USB/eARC switches, and flicker-free Ctrl+C restoration.  Repeat read-only preflight with the `/tmp/ua-alsa` runtime after the previous checkout blocked on changed `/run` metadata.  The new hotplug path still needs independent review and an owner-run trial.
 
 ## C3 validation order
 

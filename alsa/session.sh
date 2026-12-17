@@ -153,8 +153,11 @@ alsa_running() (
     awk '$1 == "Uid:" && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 {root=1} END {exit !root}' "$proc/status" &&
     [ "$(tr '\000' ' ' < "$proc/cmdline")" = '/usr/sbin/audiooutputd ' ] &&
     [ "$proc/root$alsa_home" -ef "$alsa_home" ] &&
-    [ "$proc/root$R/run" -ef "$R/run" ] &&
+    [ "$proc/root$R/tmp" -ef "$R/tmp" ] &&
     [ "$proc/root$alsa_stock" -ef "$alsa_stock" ] || return 1
+    if [ -d "$ALSA_RUNTIME" ]; then
+        [ "$proc/root$ALSA_RUNTIME" -ef "$ALSA_RUNTIME" ] || return 1
+    fi
     lib=$(alsa_library) || return 1
     preload=$(readlink -f "$R$alsa_preload") || return 1
     case "$preload" in "$R/usr/lib"/libsystrim.so.3|"$R/usr/lib"/libsystrim.so.3.*) ;; *) return 1 ;; esac
@@ -216,6 +219,30 @@ alsa_dir_ok() {
     esac
 }
 
+# Check /tmp without writing to it. An existing private parent or lock
+# must already have the expected ownership and mode.
+alsa_runtime_ok() (
+    [ ! -L "$R/tmp" ] && [ -d "$R/tmp" ] &&
+    [ "$(stat -c '%u %a' "$R/tmp")" = "0 1777" ] &&
+    awk -v path="$R/tmp" '$2 == path { ok=($3 == "tmpfs" && $4 ~ /(^|,)rw(,|$)/) } END {exit !ok}' "$MOUNTS" ||
+        return 1
+    if [ ! -e "$ALSA_RUNTIME" ] && [ ! -L "$ALSA_RUNTIME" ]; then return 0; fi
+    [ ! -L "$ALSA_RUNTIME" ] && [ -d "$ALSA_RUNTIME" ] &&
+    [ "$(stat -c '%u %a' "$ALSA_RUNTIME")" = "0 700" ] || return 1
+    lock="$ALSA_RUNTIME/lock"
+    if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then return 0; fi
+    [ ! -L "$lock" ] && [ -f "$lock" ] && [ "$(stat -c '%u %a' "$lock")" = "0 600" ]
+)
+
+alsa_legacy_present() {
+    if [ -e "$ALSA_LEGACY_SESSION" ] || [ -L "$ALSA_LEGACY_SESSION" ]; then return 0; fi
+    [ -L "$alsa_link" ] || return 1
+    case "$(readlink "$alsa_link")" in
+        "$ALSA_LEGACY_SESSION"/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Independently reviewed C3 master, system config and PulseAudio includes.
 # Another reviewed master can still use the existing master-only layout.
 alsa_reviewed_c3() {
@@ -231,8 +258,7 @@ alsa_hash_matches() {
 }
 
 alsa_config_clear() (
-    for dir in "$R/run" "$R/home" "$alsa_home"; do alsa_dir_ok "$dir" || return 1; done
-    awk -v path="$R/run" '$2 == path && $3 == "tmpfs" { found=1 } END {exit !found}' "$MOUNTS" || return 1
+    alsa_runtime_ok && alsa_dir_ok "$R/home" && alsa_dir_ok "$alsa_home" || return 1
     if [ -e "$alsa_home/.config" ] || [ -L "$alsa_home/.config" ]; then
         alsa_dir_ok "$alsa_home/.config" || return 1
     fi
@@ -513,6 +539,7 @@ alsa_preflight() {
     alsa_card=$1 alsa_index=$2
     case "$3" in ''|*[!0-9a-f]*) die "A reviewed ALSA master config digest is required." ;; esac
     [ "${#3}" = 64 ] || die "A reviewed ALSA master config digest is required."
+    if alsa_legacy_present; then die "Legacy ALSA recovery state found under /run.  Review it before starting a new session."; fi
     [ ! -e "$ALSA_SESSION" ] && [ ! -L "$ALSA_SESSION" ] || die "An ALSA session needs restoration."
     alsa_digest=$3
     alsa_stock_matches ||
@@ -589,7 +616,8 @@ cmd_alsa_session() (
     [ "$#" -gt 0 ] || die "Choose alsa-session status, start, or restore."
     case "$#:$1" in
         1:status)
-            if [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then say "ALSA session recovery state exists."
+            if alsa_legacy_present; then say "Legacy ALSA recovery state found under /run.  Review it before starting a new session."
+            elif [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then say "ALSA session recovery state exists."
             elif [ -L "$alsa_link" ]; then say "An ALSA link exists.  Check its ownership before changing it."
             else say "No ALSA session."; fi
             return 0
@@ -607,8 +635,15 @@ cmd_alsa_session() (
             ;;
         *) die "Usage: alsa-session check CARD INDEX REVIEWED_SHA256 | start --accept-audio-restarts CARD INDEX REVIEWED_SHA256 | restore --accept-audio-restarts | status" ;;
     esac
-    alsa_dir_ok "$R/run" || die "The runtime directory is unavailable."
-    lock="$R/run/ua-alsa-session.lock"
+    if alsa_legacy_present; then die "Legacy ALSA recovery state found under /run.  Review it before starting a new session."; fi
+    alsa_runtime_ok || die "The private ALSA runtime under /tmp is unavailable."
+    if [ "$1" = restore ] && [ ! -d "$ALSA_RUNTIME" ]; then
+        say "No live ALSA session."
+        return 0
+    fi
+    if [ ! -d "$ALSA_RUNTIME" ]; then mkdir -m 700 "$ALSA_RUNTIME" 2>/dev/null || :; fi
+    alsa_runtime_ok && [ -d "$ALSA_RUNTIME" ] || die "The private ALSA runtime under /tmp is unavailable."
+    lock="$ALSA_RUNTIME/lock"
     if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
         (set -C; : > "$lock") 2>/dev/null || :
     fi

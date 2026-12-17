@@ -13,10 +13,14 @@ record() { printf '%s\n' "$*" >> "$R/trace"; }
 
 setup() {
     R="$TEST_ROOT/$1"
-    ALSA_SESSION="$R/run/ua-alsa-session"
+    ALSA_RUNTIME="$R/tmp/ua-alsa"
+    ALSA_SESSION="$ALSA_RUNTIME/session"
+    ALSA_LEGACY_SESSION="$R/run/ua-alsa-session"
     MOUNTS="$R/mounts"
     ASOUND="$R/asound"
-    mkdir -p "$R/run" "$R/home/root" "$R/proc/sys/kernel/random" "$R/usr/share/alsa" "$R/usr/bin" "$ASOUND"
+    mkdir -p "$R/run" "$R/tmp" "$R/home/root" "$R/proc/sys/kernel/random" "$R/usr/share/alsa" "$R/usr/bin" "$ASOUND"
+    chmod 555 "$R/run"
+    chmod 1777 "$R/tmp"
     printf '#!/bin/sh\nexit 1\n' > "$R/usr/bin/aplay"
     chmod +x "$R/usr/bin/aplay"
     PATH="$R/usr/bin:$PATH"
@@ -24,7 +28,7 @@ setup() {
     printf '%s\n' '# stock placeholder' > "$stock"
     printf '%s\n' 'aabb1122-aabb-1122-aabb-aabb1122aabb' > "$R/proc/sys/kernel/random/uuid"
     printf '%s\n' '10.00 10.00' > "$R/proc/uptime"
-    printf 'tmpfs %s/run tmpfs rw 0 0\n' "$R" > "$MOUNTS"
+    printf 'tmpfs %s/tmp tmpfs rw,relatime 0 0\n' "$R" > "$MOUNTS"
     printf 'external_arc\n' > "$R/route"
     printf '1\n' > "$R/invocation"
     printf '1\n' > "$R/endpoint"
@@ -35,6 +39,24 @@ setup() {
     digest=$(sha256sum "$stock" | awk '{print $1}')
     # shellcheck source=alsa/session.sh
     . "$HERE/alsa/session.sh"
+    fixture_uid=$(id -u)
+    # The fake TV runs without root. Preserve real modes and inode checks.
+    stat() {
+        if [ "$1" = -c ] && [ "$2" = '%u %a' ]; then
+            case "$3" in
+                "$R/run"|"${foreign_path:-/not-a-fixture}") printf '6089 %s\n' "$(command stat -c %a "$3")"; return ;;
+                "$R"/*)
+                    metadata=$(command stat "$@") || return 1
+                    case "$metadata" in
+                        "$fixture_uid "*) printf '0 %s\n' "${metadata#* }"; return ;;
+                    esac
+                    ;;
+            esac
+        fi
+        command stat "$@"
+    }
+    is_root() { return 0; }
+    LUNA=false
     alsa_dir_ok() { [ -d "$1" ] && [ ! -L "$1" ]; }
     alsa_scope() { [ ! -f "$R/bad-scope" ]; }
     alsa_quiet() { return 0; }
@@ -231,7 +253,7 @@ run_case() {
     rc=0
     # Keep errexit active inside the child when the parent examines its result.
     set +e
-    (alsa_start A7P 2 "$digest") > "$R/output" 2>&1
+    (mkdir -m 700 "$ALSA_RUNTIME" && alsa_start A7P 2 "$digest") > "$R/output" 2>&1
     rc=$?
     set -e
     case "$case_name" in
@@ -349,6 +371,69 @@ for test in success manual-route endpoint-changes unexpected-restart udev-fails 
     passed=$((passed + 1))
     printf 'ok   %s\n' "$test"
 done
+(
+    case_name=runtime_storage
+    setup "$case_name"
+    mkdir -m 700 "$R/tmp/usb-audio"
+    check cmd_alsa_session check A7P 2 "$digest"
+    check missing "$ALSA_RUNTIME"
+    chmod 777 "$R/tmp"
+    if alsa_runtime_ok; then die "A non-sticky /tmp was accepted."; fi
+    chmod 1777 "$R/tmp"
+    printf 'tmpfs %s/tmp tmpfs ro 0 0\n' "$R" > "$MOUNTS"
+    if alsa_runtime_ok; then die "A read-only /tmp was accepted."; fi
+    printf 'tmpfs %s/tmp tmpfs rw 0 0\n' "$R" > "$MOUNTS"
+    ln -s "$R/tmp/usb-audio" "$ALSA_RUNTIME"
+    if alsa_runtime_ok; then die "A symlinked private parent was accepted."; fi
+    rm "$ALSA_RUNTIME"
+    mkdir -m 700 "$ALSA_RUNTIME"
+    if foreign_path=$ALSA_RUNTIME alsa_runtime_ok; then die "A foreign-owned private parent was accepted."; fi
+    ln -s "$R/unrelated" "$ALSA_RUNTIME/lock"
+    if alsa_runtime_ok; then die "A dangling lock was accepted."; fi
+    rm "$ALSA_RUNTIME/lock"
+    mkdir "$ALSA_RUNTIME/lock"
+    if alsa_runtime_ok; then die "A directory in place of the lock was accepted."; fi
+    rmdir "$ALSA_RUNTIME/lock"
+
+    # shellcheck disable=SC2329 # Called by the sourced session controller.
+    alsa_monitor() {
+        command stat -c '%d:%i' "$ALSA_RUNTIME/lock" > "$R/lock-during-session"
+        if cmd_alsa_session restore --accept-audio-restarts > "$R/concurrent" 2>&1; then
+            die "A second controller obtained the live session lock."
+        fi
+        check grep -q 'holds the lock' "$R/concurrent"
+    }
+    check cmd_alsa_session start --accept-audio-restarts A7P 2 "$digest"
+    check missing "$ALSA_SESSION"
+    check test "$(command stat -c '%d:%i' "$ALSA_RUNTIME/lock")" = "$(cat "$R/lock-during-session")"
+    check cmd_alsa_session restore --accept-audio-restarts
+    check test "$(command stat -c '%d:%i' "$ALSA_RUNTIME/lock")" = "$(cat "$R/lock-during-session")"
+    check test -d "$R/tmp/usb-audio"
+)
+passed=$((passed + 1))
+printf 'ok   runtime_storage\n'
+(
+    case_name=legacy_storage
+    setup "$case_name"
+    chmod 755 "$R/run"
+    : > "$ALSA_LEGACY_SESSION.lock"
+    check cmd_alsa_session check A7P 2 "$digest"
+    check missing "$ALSA_RUNTIME"
+    mkdir "$ALSA_LEGACY_SESSION"
+    printf 'recovery\n' > "$ALSA_LEGACY_SESSION/ref"
+    if cmd_alsa_session check A7P 2 "$digest"; then die "Legacy session passed preflight."; fi
+    if cmd_alsa_session restore --accept-audio-restarts; then die "Legacy session was restored by the new controller."; fi
+    check grep -Fxq recovery "$ALSA_LEGACY_SESSION/ref"
+    check missing "$ALSA_RUNTIME"
+    rm "$ALSA_LEGACY_SESSION/ref"
+    rmdir "$ALSA_LEGACY_SESSION"
+    ln -s "$ALSA_LEGACY_SESSION/override.dangling.conf" "$alsa_link"
+    if cmd_alsa_session start --accept-audio-restarts A7P 2 "$digest"; then die "A legacy link passed preflight."; fi
+    check test -L "$alsa_link"
+    check missing "$ALSA_RUNTIME"
+)
+passed=$((passed + 1))
+printf 'ok   legacy_storage\n'
 (
     case_name=c3_config
     setup "$case_name"
@@ -532,6 +617,14 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     cp "$R/env" "$R/proc/101/environ"
     printf 'ALSA_CONFIG_PATH=/unknown\000' >> "$R/proc/101/environ"
     if alsa_running; then die "Unknown process ALSA config accepted."; fi
+    cp "$R/env" "$R/proc/101/environ"
+    view="$R/process-root"
+    mkdir -p "$view$R/tmp"
+    ln -s "$R/home" "$view$R/home"
+    ln -s "$R/usr" "$view$R/usr"
+    rm "$R/proc/101/root"
+    ln -s "$view" "$R/proc/101/root"
+    if alsa_running; then die "A different /tmp in the audio service namespace was accepted."; fi
 )
 passed=$((passed + 1))
 printf 'ok   stock_runtime\n'

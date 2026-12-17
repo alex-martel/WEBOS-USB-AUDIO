@@ -10,6 +10,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - The experimental session allows idle USB playback and reports the first verified running PCM once.
 - The experimental session stays open after disconnect and can reauthorize a matching USB device on the same port.
 - Same-port reauthorization also works without a usable USB serial when the device IDs and playback layout match.  The running PCM diagnostic repeats once after reauthorization.
+- The experimental controller uses a private directory under `/tmp` so changes to `/run` permissions do not block preflight.
 
 ## [1.3.0] - 2026-12-15
 

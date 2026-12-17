@@ -1603,13 +1603,17 @@ test_copy_never_killall() {
 }
 
 test_alsa_session_guards_native_and_copy() {
-    mkdir -p "$UA_ROOT/run/ua-alsa-session"
+    mkdir -p "$UA_ROOT/tmp/ua-alsa/session"
     run on
     check "native on refused" is "$RC" 1
     run output copy
     check "copy output refused" is "$RC" 1
     run off
     check "ordinary off refused" is "$RC" 1
+    rmdir "$UA_ROOT/tmp/ua-alsa/session"
+    mkdir -p "$UA_ROOT/run/ua-alsa-session"
+    run off
+    check "ordinary off refused for legacy session" is "$RC" 1
     check "stock list preserved" live_is_stock
     check "no hook created" test ! -e "$UA_ROOT/var/lib/webosbrew/init.d/50-usb-audio"
 }
