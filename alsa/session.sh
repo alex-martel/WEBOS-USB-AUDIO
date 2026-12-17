@@ -24,15 +24,36 @@ alsa_library() (
     printf '%s\n' "$lib"
 )
 
-# Linux encodes the filesystem device in stat's %d. proc maps instead
-# prints its major and minor in hex. Match that pair and inode on every
-# segment for the library, including when /lib and /usr/lib are aliases.
+# Overlay mounts can report a different device number in maps. Prefer
+# the kernel's mapped file references for every segment of the library.
 alsa_map_matches() (
+    segments=$(awk -v stem="$2" '{
+        name = $6
+        sub(/^.*\//, "", name)
+        if (index(name, stem) == 1) {
+            if (NF != 6 || $6 !~ /^\// || $1 !~ /^[0-9a-f]+-[0-9a-f]+$/) bad = 1
+            print $1, $4, $5
+            found = 1
+        }
+    }
+    END {exit !(found && !bad)}' "$1") || return 1
+    refs="${1%/*}/map_files"
+    if [ -d "$refs" ]; then
+        # A missing, inaccessible or different reference must not fall back.
+        while read -r range _; do
+            [ "$refs/$range" -ef "$3" ] || return 1
+        done <<EOF_SEGMENTS
+$segments
+EOF_SEGMENTS
+        return 0
+    fi
+    # Without map_files, require both conventional maps fields to match.
+    [ ! -e "$refs" ] && [ ! -L "$refs" ] || return 1
     identity=$(stat -L -c '%d %i' "$3") || return 1
     read -r device inode <<EOF_IDENTITY
 $identity
 EOF_IDENTITY
-    awk -v stem="$2" -v dev="$device" -v inode="$inode" '
+    awk -v dev="$device" -v inode="$inode" '
         function unpad(hex) { sub(/^0+/, "", hex); return length(hex) ? hex : "0" }
         BEGIN {
             if (dev !~ /^[0-9]+$/ || dev > 4294967295 || inode !~ /^[1-9][0-9]*$/) exit 1
@@ -40,23 +61,20 @@ EOF_IDENTITY
             minor = sprintf("%x", int(dev / 1048576) * 256 + dev % 256)
         }
         {
-            name = $6
-            sub(/^.*\//, "", name)
-            if (index(name, stem) == 1) {
-                split($4, pair, ":")
-                if (NF != 6 || unpad(pair[1]) != major || unpad(pair[2]) != minor ||
-                    "i" $5 != "i" inode) bad = 1
-                found = 1
-            }
+            if (split($2, pair, ":") != 2 || length(pair[1]) == 0 || length(pair[2]) == 0 ||
+                unpad(pair[1]) != major || unpad(pair[2]) != minor || "i" $3 != "i" inode) bad = 1
+            found = 1
         }
         END { exit !(found && !bad) }
-    ' "$1"
+    ' <<EOF_SEGMENTS
+$segments
+EOF_SEGMENTS
 )
 
-alsa_player_matches() (
-    [ -z "${LD_PRELOAD:-}${LD_LIBRARY_PATH:-}${LD_AUDIT:-}" ] || return 1
+alsa_player_loader() (
+    [ -z "${LD_PRELOAD:-}${LD_AUDIT:-}" ] || return 1
     lib=$(alsa_library) || return 1
-    player=$(command -v aplay) || return 1
+    player=$1
     case "$player" in "$R/usr/bin/aplay"|"$R/bin/aplay") ;; *) return 1 ;; esac
     maps="$R/proc/${alsa_old%% *}/maps"
     # Use the daemon's glibc loader, so the architecture comes from the
@@ -74,11 +92,12 @@ alsa_player_matches() (
     loader_path="$R$loader"
     alias_path="$R/lib/${loader##*/}"
     if [ "$alias_path" -ef "$loader_path" ]; then loader_path=$alias_path; fi
-    listing=$(timeout 5 env -i "$loader_path" --list "$player" < /dev/null) || return 1
+    listing=$(timeout 5 env -i LC_ALL=C "$loader_path" --list "$player" < /dev/null) || return 1
     mapped=$(printf '%s\n' "$listing" |
         awk '$1 == "libasound.so.2" && $2 == "=>" {print $3}')
     case "$mapped" in /lib/*|/usr/lib/*|/lib64/*|/usr/lib64/*) ;; *) return 1 ;; esac
-    [ "$R$mapped" -ef "$lib" ]
+    [ "$R$mapped" -ef "$lib" ] || return 1
+    printf '%s\n' "$loader_path"
 )
 
 # Check both sides of the one observed restart dependency.
@@ -433,7 +452,9 @@ alsa_preflight() {
     if ! alsa_scope || ! alsa_old=$(alsa_running); then
         die "The stock audio service or restart scope could not be verified."
     fi
-    alsa_player_matches || die "The stock player could not be verified against the audio service's libasound."
+    if ! alsa_player=$(command -v aplay) || ! alsa_loader=$(alsa_player_loader "$alsa_player"); then
+        die "The stock player could not be verified against the audio service's libasound."
+    fi
     alsa_target=$(alsa_endpoint) || die "The USB playback endpoint does not match the trial layout."
 }
 
@@ -441,7 +462,7 @@ alsa_stock_matches() { alsa_hash_matches "$alsa_stock" "$alsa_digest"; }
 
 alsa_start() {
     alsa_preflight "$@"
-    if ! sh "$alsa_compat" probe "$alsa_card" "$alsa_index"; then
+    if ! sh "$alsa_compat" probe-with-loader "$alsa_card" "$alsa_index" "$alsa_loader" "$alsa_player"; then
         die "The standalone conversion probe failed."
     fi
     if ! alsa_quiet || [ "$(alsa_running)" != "$alsa_old" ] || ! alsa_scope ||

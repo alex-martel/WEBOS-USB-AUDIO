@@ -207,11 +207,12 @@ Capture:
         player.write_text("""#!/bin/sh
 set -eu
 test "$1 $2" = "-D hw:TestUSB,0"
+test -z "${LD_LIBRARY_PATH:-}"
 test "$(stat -c %a "$HOME")" = 700
 test "$(stat -c %a "$ALSA_CONFIG_PATH" "$HOME/auth.conf")" = "$(printf '600\n600')"
 grep -Fq "i$INVOCATION_ID {" "$HOME/auth.conf"
 printf '%s\n' "$HOME"
-exit "${PROBE_RESULT:-0}"
+exit "$(cat "${0%/*}/result")"
 """)
         player.chmod(0o755)
         self.env = dict(os.environ, UA_ROOT=str(self.root),
@@ -219,9 +220,13 @@ exit "${PROBE_RESULT:-0}"
         self.env.pop("LD_PRELOAD", None)
         self.env.pop("LD_LIBRARY_PATH", None)
 
-    def probe(self, expected_exit=0):
-        return subprocess.run(["sh", SCRIPT, "probe", CARD, INDEX],
-                              env=dict(self.env, PROBE_RESULT=str(expected_exit)),
+    def probe(self, expected_exit=0, loader=None):
+        player = self.root / "bin/aplay"
+        player.with_name("result").write_text(str(expected_exit))
+        args = ["probe", CARD, INDEX]
+        if loader:
+            args = ["probe-with-loader", CARD, INDEX, loader, player]
+        return subprocess.run(["sh", SCRIPT, *args], env=self.env,
                               text=True, capture_output=True, check=False)
 
     def test_private_config_is_removed_even_if_playback_fails(self):
@@ -239,12 +244,17 @@ exit "${PROBE_RESULT:-0}"
         self.assertIn("does not match the trial layout", result.stderr)
         self.assertEqual(result.stdout, "")
 
-    def test_probe_requires_unmodified_loader_environment(self):
-        self.env["LD_LIBRARY_PATH"] = str(self.root / "override")
-        result = self.probe()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("unmodified loader environment", result.stderr)
-        self.assertEqual(result.stdout, "")
+    def test_probe_sanitizes_stock_ssh_path(self):
+        self.env["LD_LIBRARY_PATH"] = "/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib"
+        self.assertEqual(self.probe().returncode, 0)
+        loader = self.root / "lib/ld-linux.so.3"
+        loader.parent.mkdir()
+        loader.write_text('#!/bin/sh\ntest -z "${LD_LIBRARY_PATH:-}" || exit 1\nexec "$@"\n')
+        loader.chmod(0o755)
+        self.assertEqual(self.probe(loader=loader).returncode, 0)
+        result = self.probe(loader=self.root / "bin/aplay")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Invalid stock loader path", result.stderr)
 
 
 if __name__ == "__main__":

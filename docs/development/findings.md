@@ -14,6 +14,10 @@ The owner and reviewer examined the stock C3 read-only after `98422fa`.  The sto
 
 The reviewed master reads LG's system ALSA file and two stock PulseAudio include symlinks ahead of the root user's configuration.  The three files leave `pcm.hw` and `pcm.plughw` alone.  The C3 profile checks their exact digests and include targets.  The master-only path remains available for reviewed layouts with empty optional config locations.  The profile does not infer trust from read-only mounts.  Endpoint checks and the complete preflight on the corrected controller are pending.  The USB dongle did not enumerate in this diagnostic session, which did not exercise conversion.
 
+After `6b20fa3`, owner-run read-only diagnostics found that the C3 maps reported device `00:2d` for the stock loader, libasound and libsystrim, while their filesystem paths reported device 48.  The mapped file references under `/proc/PID/map_files` reported the same device and inode as the stock files.  Preflight compares each segment through those references when the directory is present.  It requires both conventional maps fields to match when the directory is absent, and rejects an unverified reference or a deleted mapping.
+
+The root SSH session inherited LG's BSP library search path.  The dependency check and the service-session probe now run the same stock loader and player with fresh child environments.  The probe adds its temporary ALSA settings to that environment.  The standalone probe also clears inherited library search paths for playback.  These changes have been checked offline.  The next full C3 preflight and playback probe remain owner-run.
+
 ## Why the authorization changed
 
 - **Earlier result, offline and source evidence.** The optional ALSA hook was consumed on first eligible lookup.  A lookup before publication stayed raw, and deleting the file after successful loading did not revoke the cached definition.  Hook-loaded paths did not give ALSA's top-level configuration cache a file to watch.  The original invocation gate still isolated a newly started service.

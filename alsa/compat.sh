@@ -175,9 +175,10 @@ endpoint() (
 # Run one fresh ALSA process. The config directory is private and temporary.
 # A successful probe gives no permission to change the service or its config.
 probe() (
+    card=$1 index=$2
     if ! card_name "$1" || ! card_index "$2"; then fail "Invalid card or index."; fi
     if ! config_path "$STOCK" || [ ! -r "$STOCK" ]; then fail "Stock ALSA config is unavailable."; fi
-    [ -z "${LD_PRELOAD:-}${LD_LIBRARY_PATH:-}" ] || fail "Run the probe from an unmodified loader environment."
+    [ -z "${LD_PRELOAD:-}${LD_AUDIT:-}" ] || fail "Run the probe without loader preloads or auditing."
     before=$(endpoint "$1" "$2") || fail "USB playback endpoint does not match the trial layout."
     id=$(tr -d '-' < "$ROOT/proc/sys/kernel/random/uuid")
     invocation "$id" || fail "Could not get a fresh invocation ID."
@@ -191,11 +192,13 @@ probe() (
     } > "$dir/probe.conf"
     authorize "$id" > "$dir/auth.conf"
     [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed before playback."
+    pcm="hw:$1,0"
+    shift 2
     status=0
-    HOME=$dir XDG_CONFIG_HOME=$dir \
-        ALSA_CONFIG_DIR=${STOCK%/*} ALSA_CONFIG_PATH=$dir/probe.conf INVOCATION_ID=$id \
-        timeout 5 aplay -D "hw:$1,0" -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero || status=$?
-    [ "$(endpoint "$1" "$2")" = "$before" ] || fail "USB endpoint changed during playback."
+    timeout 5 env -i LC_ALL=C HOME="$dir" XDG_CONFIG_HOME="$dir" \
+        ALSA_CONFIG_DIR="${STOCK%/*}" ALSA_CONFIG_PATH="$dir/probe.conf" INVOCATION_ID="$id" \
+        "$@" -D "$pcm" -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero || status=$?
+    [ "$(endpoint "$card" "$index")" = "$before" ] || fail "USB endpoint changed during playback."
     exit "$status"
 )
 
@@ -207,6 +210,20 @@ case "$#:${1:-}" in
         if ! card_name "$2" || ! card_index "$3"; then fail "Invalid card or index."; fi
         endpoint "$2" "$3"
         ;;
-    3:probe) probe "$2" "$3" ;;
+    3:probe)
+        player=$(command -v aplay) || fail "No ALSA player found."
+        config_path "$player" || fail "The ALSA player needs an absolute path."
+        probe "$2" "$3" "$player"
+        ;;
+    5:probe-with-loader)
+        if ! config_path "$4" || ! config_path "$5"; then fail "Invalid stock loader or player path."; fi
+        case "${4%/*}:${4##*/}" in
+            "$ROOT/lib":ld-linux*.so.*|"$ROOT/usr/lib":ld-linux*.so.*|\
+            "$ROOT/lib64":ld-linux*.so.*|"$ROOT/usr/lib64":ld-linux*.so.*) ;;
+            *) fail "Invalid stock loader path." ;;
+        esac
+        case "$5" in "$ROOT/usr/bin/aplay"|"$ROOT/bin/aplay") ;; *) fail "Invalid stock player path." ;; esac
+        probe "$2" "$3" "$4" "$5"
+        ;;
     *) fail "Usage: compat.sh config CARD INDEX AUTH_FILE | authorize INVOCATION_ID | disarm | probe CARD INDEX" ;;
 esac

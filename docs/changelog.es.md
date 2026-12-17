@@ -6,6 +6,7 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 
 - Se añadieron una prueba para desarrolladores y una sesión manual experimental para reproducir audio USB nativo con conversión de formato mediante ALSA.
 - La comprobación previa de la sesión experimental reconoce la configuración de sonido de fábrica revisada del LG C3.
+- La comprobación experimental del C3 admite las bibliotecas en un sistema de archivos superpuesto y la ruta de búsqueda de bibliotecas de la sesión SSH de fábrica.
 
 ## [1.3.0] - 2026-12-15
 

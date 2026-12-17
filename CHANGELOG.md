@@ -6,6 +6,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 - Added a developer probe and an experimental manual session for native USB playback with ALSA format conversion.
 - The experimental session preflight recognizes the reviewed LG C3 stock audio layout.
+- The experimental C3 preflight handles overlay-mounted libraries and the stock SSH library search path.
 
 ## [1.3.0] - 2026-12-15
 

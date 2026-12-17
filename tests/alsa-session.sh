@@ -16,7 +16,10 @@ setup() {
     ALSA_SESSION="$R/run/ua-alsa-session"
     MOUNTS="$R/mounts"
     ASOUND="$R/asound"
-    mkdir -p "$R/run" "$R/home/root" "$R/proc/sys/kernel/random" "$R/usr/share/alsa" "$ASOUND"
+    mkdir -p "$R/run" "$R/home/root" "$R/proc/sys/kernel/random" "$R/usr/share/alsa" "$R/usr/bin" "$ASOUND"
+    printf '#!/bin/sh\nexit 1\n' > "$R/usr/bin/aplay"
+    chmod +x "$R/usr/bin/aplay"
+    PATH="$R/usr/bin:$PATH"
     stock="$R/usr/share/alsa/alsa.conf"
     printf '%s\n' '# stock placeholder' > "$stock"
     printf '%s\n' 'aabb1122-aabb-1122-aabb-aabb1122aabb' > "$R/proc/sys/kernel/random/uuid"
@@ -32,7 +35,7 @@ setup() {
     alsa_dir_ok() { [ -d "$1" ] && [ ! -L "$1" ]; }
     alsa_scope() { [ ! -f "$R/bad-scope" ]; }
     alsa_quiet() { return 0; }
-    alsa_player_matches() { return 0; }
+    alsa_player_loader() { printf '%s\n' "$R/lib/ld-linux.so.3"; }
     alsa_running() {
         i=$(cat "$R/invocation")
         printf '%s %032d 123 boot %032d\n' "$i" "$i" "$i"
@@ -84,7 +87,10 @@ setup() {
     }
     # Intercept the playback test while running the real configuration CLI.
     sh() {
-        if [ "$2" = probe ]; then record probe; else command sh "$@"; fi
+        if [ "$2" = probe-with-loader ]; then
+            [ "$5" = "$R/lib/ld-linux.so.3" ] && [ "$6" = "$R/usr/bin/aplay" ] || return 1
+            record probe
+        else command sh "$@"; fi
     }
 }
 
@@ -256,6 +262,7 @@ printf 'ok   c3_config\n'
     cat > "$R/usr/lib/ld-linux.so.3" <<'EOF_LOADER'
 #!/bin/sh
 [ "$#" -eq 2 ] && [ "$1" = --list ] || exit 1
+[ -z "${LD_LIBRARY_PATH:-}" ] || exit 1
 printf 'libasound.so.2 => /lib/libasound.so.2 (0x123)\n'
 EOF_LOADER
     chmod +x "$R/usr/lib/ld-linux.so.3"
@@ -272,13 +279,14 @@ EOF_LOADER
     map_line() {
         python3 -c 'import os, sys
 s = os.stat(sys.argv[1])
-print("100-200 r-xp 00000000 %02x:%02x %d %s" %
-      (os.major(s.st_dev), os.minor(s.st_dev), s.st_ino, sys.argv[2]))' "$R$1" "$1"
+print("%s r-xp 00000000 %02x:%02x %d %s" %
+      (sys.argv[3], os.major(s.st_dev), os.minor(s.st_dev), s.st_ino, sys.argv[2]))' "$R$1" "$1" "$2"
     }
     {
-        map_line /usr/lib/libasound.so.2.0.0
-        map_line /usr/lib/libsystrim.so.3.0.0
-        map_line /usr/lib/ld-linux.so.3
+        map_line /usr/lib/libasound.so.2.0.0 100-200
+        map_line /usr/lib/libsystrim.so.3.0.0 200-300
+        map_line /usr/lib/ld-linux.so.3 300-400
+        map_line /usr/lib/libasound.so.2.0.0 400-500
     } > "$R/proc/101/maps"
     alsa_ctl() {
         unit=$2
@@ -323,18 +331,38 @@ print("100-200 r-xp 00000000 %02x:%02x %d %s" %
     check test "$alsa_old" = "$(printf '101 %032d 123 boot %032d' 1 2)"
     PATH="$R/usr/bin:$PATH"
     timeout() { shift; "$@"; }
-    check alsa_player_matches
+    check test "$(LD_LIBRARY_PATH=/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib \
+        alsa_player_loader "$R/usr/bin/aplay")" = "$R/lib/ld-linux.so.3"
     rm "$R/lib/libasound.so.2.0.0"
     : > "$R/lib/libasound.so.2.0.0"
-    if alsa_player_matches; then die "Player with a different libasound inode accepted."; fi
+    if alsa_player_loader "$R/usr/bin/aplay"; then die "Player with a different libasound inode accepted."; fi
+    rm "$R/lib/libasound.so.2.0.0"
+    ln "$lib" "$R/lib/libasound.so.2.0.0"
     cp "$R/proc/101/maps" "$R/original"
     awk 'NR == 1 {$4="ff:ff"} {print}' "$R/original" > "$R/proc/101/maps"
     if alsa_running; then die "Different mapped library device accepted."; fi
     awk 'NR == 1 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
     if alsa_running; then die "Different mapped library inode accepted."; fi
     awk 'NR == 3 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
-    if alsa_player_matches; then die "Different mapped loader inode accepted."; fi
+    if alsa_player_loader "$R/usr/bin/aplay"; then die "Different mapped loader inode accepted."; fi
+    refs="$R/proc/101/map_files"
+    mkdir "$refs"
+    ln -s "$lib" "$refs/100-200"
+    ln -s "$R/usr/lib/libsystrim.so.3.0.0" "$refs/200-300"
+    ln -s "$R/usr/lib/ld-linux.so.3" "$refs/300-400"
+    ln -s "$lib" "$refs/400-500"
+    awk '{$4="00:2d"; print}' "$R/original" > "$R/proc/101/maps"
+    check test "$(alsa_running)" = "$alsa_old"
+    check test "$(alsa_player_loader "$R/usr/bin/aplay")" = "$R/lib/ld-linux.so.3"
+    awk 'NR == 4 {$0=$0 " (deleted)"} {print}' "$R/original" > "$R/proc/101/maps"
+    if alsa_running; then die "Deleted segment accepted."; fi
     cp "$R/original" "$R/proc/101/maps"
+    rm "$refs/400-500"
+    if alsa_running; then die "Missing mapped reference fell back to maps."; fi
+    ln -s "$AUDIOD" "$refs/400-500"
+    if alsa_running; then die "Substituted mapped segment fell back to maps."; fi
+    rm "$refs/400-500"
+    ln -s "$lib" "$refs/400-500"
     if unit_dir=/run/systemd/system alsa_scope; then die "Unexpected unit directory accepted."; fi
     if drop_in=override.conf alsa_scope; then die "Unit drop-in accepted."; fi
     if start_pre=unexpected alsa_scope; then die "Unexpected unit startup command accepted."; fi
