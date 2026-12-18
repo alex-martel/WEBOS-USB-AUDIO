@@ -8,6 +8,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - Compatibility restores the starting Sound Out if LG switches during manual activation.  Opt-in startup restores the saved route and waits for explicit resume if the approved USB device is absent.
 - Startup shows when compatibility is still being set up.  Restoring USB as Sound Out leaves its saved volume to LG, and unplug protection caps the final fallback output.
 - Added a standalone playback probe and a pinned recovery copy for use after an external update or uninstall.
+- After a confirmed external uninstall, the next TV start clears expired compatibility state without restarting audio, even if startup resume was enabled.
 
 ## [1.3.0] - 2026-12-15
 

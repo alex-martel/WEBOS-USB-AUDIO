@@ -23,7 +23,7 @@ Activation refreshes the selected USB endpoint after arming and preserves the st
 
 If sound is silent, select a working Sound Out in LG's menu and review status.  Off disarms the rule, restores stock audio and clears startup consent.  It preserves a deliberate non-USB selection and uses the existing mute and volume protection when handing back from USB.  An uncertain restart keeps the recovery record and blocks replay in the same generation.  Record both invocation IDs and the boot log for review.
 
-Complete Off before updating.  After external removal or replacement with an older app, use the pinned copy:
+Complete Off before updating.  After a confirmed external uninstall, the pinned copy clears expired compatibility state at the next TV start without restarting audio.  For manual recovery after external removal or replacement with an older app, use the pinned copy:
 
 ```sh
 sh /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh status

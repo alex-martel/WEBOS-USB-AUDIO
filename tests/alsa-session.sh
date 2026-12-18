@@ -18,7 +18,7 @@ load_controller() {
 }
 
 # Exercise the production hook and route helpers without starting the app CLI.
-sed -n '/^hook_write() {/,/^hook_remove() {/p; /^alsa_recovery_copy() (/,/^)/p; /^alsa_save_sound_out() (/,/^)/p; /^alsa_status() (/,/^)/p' \
+sed -n '/^hook_write() {/,/^hook_remove() {/p; /^alsa_recovery_copy() (/,/^)/p; /^alsa_save_sound_out() (/,/^)/p; /^alsa_status() (/,/^)/p; /^app_gone() {/,/^}/p' \
     "$HERE/usb-audio.sh" > "$TEST_ROOT/hook-helpers"
 # shellcheck source=/dev/null
 . "$TEST_ROOT/hook-helpers"
@@ -486,7 +486,13 @@ setup_app() {
     ALSA_RECORD="$ALSA_STORE/record"
     APP_ID=org.ohmybahgosh.usbaudio
     APPS="$R/apps"
-    mkdir -p "$APPS/$APP_ID" "$R/sys/devices/trial"
+    HBC_APP="$APPS/org.webosbrew.hbchannel"
+    # shellcheck disable=SC2034 # The extracted app_gone helper reads this.
+    GONE_WAIT=0
+    mkdir -p "$APPS/$APP_ID" "$HBC_APP" "$R/sys/devices/trial"
+    : > "$HBC_APP/appinfo.json"
+    # shellcheck disable=SC2329 # The extracted app_gone helper calls this.
+    now() { say 1000; }
     : > "$APPS/$APP_ID/appinfo.json"
     : > "$ASOUND/cards"
     printf '1234\n' > "$R/sys/devices/trial/idVendor"
@@ -802,7 +808,7 @@ for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable a
 done
 printf '%s ALSA lifecycle tests passed\n' "$passed"
 
-for situation in earc usb fallback later-choice absent different native ambiguous foreign-link foreign-owner failed-restart readiness; do
+for situation in earc usb fallback later-choice absent different native ambiguous foreign-link foreign-owner failed-restart readiness uninstalled storage-unavailable replaced updating; do
     (
         case_name="startup-$situation"
         setup_app "$case_name"
@@ -835,8 +841,31 @@ for situation in earc usb fallback later-choice absent different native ambiguou
             foreign-link) rm "$alsa_link"; ln -s "$R/foreign" "$alsa_link" ;;
             foreign-owner) printf 'app.tivibro.tv\n' >> "$OWNERS" ;;
             failed-restart) : > "$R/fail-activation" ;;
+            uninstalled|storage-unavailable|updating)
+                rm -r "${APPS:?}/${APP_ID:?}"
+                if [ "$situation" = storage-unavailable ]; then rm "$HBC_APP/appinfo.json"; fi
+                if [ "$situation" = updating ]; then printf '999\n' > "$DATA/updating.$APP_ID"; fi
+                ;;
+            replaced) printf 'older app copy\n' > "$APPS/$APP_ID/assets/usb-audio.sh" ;;
         esac
         case "$situation" in
+            uninstalled)
+                check cmd_alsa_app reconcile
+                check missing "$ALSA_STORE"
+                check missing "$alsa_link"
+                check missing "$HOOK"
+                check test -z "$(owners)"
+                check test "$(sound_get)" = external_arc
+                if grep -Eq 'restart|probe' "$R/trace"; then die "Uninstall recovery requested activation or a restart."; fi
+                exit 0 ;;
+            storage-unavailable|replaced|updating)
+                if cmd_alsa_app reconcile; then die "Unverified app was allowed to resume."; fi
+                check test -f "$ALSA_RECORD"
+                check test -f "$ALSA_STORE/startup"
+                check test -f "$HOOK"
+                check missing "$alsa_link"
+                check test ! -s "$R/trace"
+                exit 0 ;;
             different|native|ambiguous|foreign-link|foreign-owner|failed-restart)
                 if cmd_alsa_app reconcile; then die "Unsafe startup accepted."; fi
                 if [ "$situation" = failed-restart ]; then

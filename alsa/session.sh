@@ -874,16 +874,8 @@ alsa_app_resume() {
     if ! alsa_idle_native startup || [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then
         die "ALSA startup requires an inactive native switch and clean runtime."
     fi
-    if [ "$boot" != "$app_boot" ]; then
-        alsa_expired_session || die "The previous ALSA session still has live state."
-    fi
     if [ -e "$alsa_link" ] || [ -L "$alsa_link" ]; then
-        # A new boot can leave our link dangling. Preserve the saved route,
-        # the consent and the pinned copy while removing that expired link.
-        if [ "$boot" = "$app_boot" ] || [ -e "$alsa_link" ] ||
-            ! alsa_owned_link "$alsa_override" || ! rm "$alsa_link"; then
-            die "The ALSA config is no longer ours.  Leave it in place for review."
-        fi
+        die "The ALSA config is no longer ours.  Leave it in place for review."
     fi
     if [ "$boot" != "$app_boot" ]; then
         app_boot=$boot
@@ -1071,7 +1063,20 @@ cmd_alsa_app() (
                     return 0
                 fi
                 configd_up "${2:-0}" || die "systemprofile did not answer.  Run explicit Off after startup."
-                case "$app_phase" in ready|waiting) alsa_app_resume; return $? ;; esac
+                case "$app_phase" in
+                    ready|waiting)
+                        alsa_expired_session || die "The previous ALSA session still has live state."
+                        if ! alsa_update_busy && app_gone "$app_owner"; then
+                            alsa_app_off
+                            return $?
+                        fi
+                        alsa_app_shared_files && [ "$(owners)" = "$app_owner" ] ||
+                            die "ALSA startup ownership or consent could not be verified."
+                        if [ -L "$alsa_link" ]; then rm "$alsa_link" || return 1; fi
+                        alsa_app_resume
+                        return $?
+                        ;;
+                esac
             fi
             alsa_app_off
             ;;

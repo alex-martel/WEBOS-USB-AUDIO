@@ -11,6 +11,8 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 - La sesión experimental mantiene la conversión de formato disponible al volver a abrir un dispositivo USB de reproducción compatible tras reconectarlo.
 - El controlador experimental guarda el estado en un directorio privado de `/tmp`.  Los cambios de permisos en `/run` ya no bloquean la comprobación previa.
 
+- Tras confirmar una desinstalación externa, el siguiente arranque del televisor borra el estado de compatibilidad caducado sin reiniciar el audio, aunque la reanudación al arrancar estuviera activada.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added
