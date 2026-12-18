@@ -9,6 +9,8 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - Startup shows when compatibility is still being set up.  Restoring USB as Sound Out leaves its saved volume to LG, and unplug protection caps the final fallback output.
 - Added a standalone playback probe and a pinned recovery copy for use after an external update or uninstall.
 - After a confirmed external uninstall, the next TV start clears expired compatibility state without restarting audio, even if startup resume was enabled.
+- ALSA compatibility can be tried when the playback test cannot confirm it.  Off can restore stock audio after that check fails or the USB device disappears.
+- ALSA compatibility gives late USB devices, audio services and Sound Out changes time to settle.  An uncertain audio restart is never retried automatically.
 
 ## [1.3.0] - 2026-12-15
 

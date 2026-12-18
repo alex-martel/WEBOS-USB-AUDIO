@@ -314,11 +314,12 @@ sp_mount_layout() {
             else print "clear"
         }' "$MOUNTINFO"
 }
+sp_matches() { sp_live && [ "$(jb "$LIVE")" = "$(jb "$1")" ]; }
 # sp_wait WANT: systemprofile answers on (1) or off (empty), within 5 seconds
 sp_wait() {
     _pw=0
     while :; do
-        sp_live && [ "$(jb "$LIVE")" = "$(jb "$1")" ] && return 0
+        sp_matches "$1" && return 0
         [ "$_pw" -ge "${UA_SP_WAIT:-5}" ] && return 1
         sleep 1
         _pw=$((_pw + 1))
@@ -509,10 +510,13 @@ sound_get() {
 }
 sound_set() {
     _ss=$(luna -n 1 "$SET/setSystemSettings" "{\"category\":\"sound\",\"settings\":{\"soundOutput\":\"$1\"}}" 2>/dev/null)
-    ok_answer "$_ss" || return 1
+    ok_answer "$_ss" && sound_wait "$1"
+}
+sound_selected() { [ "$(sound_get)" = "$1" ]; }
+sound_wait() {
     _st=0
     while [ "$_st" -lt 5 ]; do
-        [ "$(sound_get)" = "$1" ] && return 0
+        sound_selected "$1" && return 0
         sleep 1
         _st=$((_st + 1))
     done
@@ -1870,7 +1874,8 @@ undo() {
 }
 
 lg_handback() {
-    _cur=$(sound_get)
+    _cur=${3:-}
+    if [ -z "$_cur" ]; then _cur=$(sound_get); fi
     if [ "${1:-}" = require-output ] && [ -z "$_cur" ]; then return 1; fi
     if is_usb "$_cur"; then
         _to=$(cat "$PREV" 2>/dev/null)

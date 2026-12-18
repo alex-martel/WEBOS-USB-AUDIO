@@ -93,6 +93,7 @@ setup() {
     alsa_dir_ok() { [ -d "$1" ] && [ ! -L "$1" ]; }
     alsa_scope() { [ ! -f "$R/bad-scope" ] && [ ! -f "$R/service-starting" ]; }
     alsa_quiet() { return 0; }
+    # shellcheck disable=SC2329 # The controller calls this through its readiness predicate.
     alsa_running() {
         [ ! -f "$R/service-starting" ] || return 1
         i=$(cat "$R/invocation")
@@ -106,10 +107,14 @@ setup() {
     alsa_ctl() {
         case "$1" in
             restart)
+                [ "${3:-}" = --no-block ] || return 1
                 if grep -Eq ' restoring( |$)' "$ALSA_RECORD" 2>/dev/null; then
                     record restore-restart
                     [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] || return 1
                     [ ! -f "$R/fail-restore" ] || return 1
+                    if [ "$case_name" = app-delayed-off-route ]; then
+                        printf '%s usb_speaker\n' "$(( $(alsa_uptime) + 5 ))" > "$R/route-change"
+                    fi
                 else
                     record activation-restart
                     [ "$(cat "$ALSA_SESSION/gate.conf")" = '!ua_alsa_gate {}' ] &&
@@ -133,7 +138,12 @@ setup() {
                 old=$(cat "$R/invocation")
                 printf '%s\n' "$((old + 1))" > "$R/invocation"
                 old=$(cat "$R/pair-invocation")
-                printf '%s\n' "$((old + 1))" > "$R/pair-invocation"
+                if [ "$case_name" = app-restart-deadline ]; then return 0; fi
+                if [ "$case_name" = startup-readiness ] && [ -f "$R/rebooted" ]; then
+                    printf '%s %s\n' "$(( $(alsa_uptime) + 6 ))" "$((old + 1))" > "$R/pair-ready"
+                else
+                    printf '%s\n' "$((old + 1))" > "$R/pair-invocation"
+                fi
                 ;;
             show)
                 [ ! -f "$R/unreadable-service" ] || return 1
@@ -173,8 +183,6 @@ setup() {
         LIVE=''
         if [ -f "$R/native-live" ] || [ -f "$R/mounted" ]; then LIVE=usbSoundOutput; fi
     }
-    check_all() { STOCK='' KERNEL=ready; sp_live; }
-    sp_mounted() { return 1; }
     watch_pid() { return 1; }
     sp_on() {
         record profile-on
@@ -187,8 +195,23 @@ setup() {
     copying() { return 1; }
     copy_pid() { return 1; }
     sleep() {
-        if [ -f "$R/service-starting" ]; then rm "$R/service-starting"; record wait-ready; fi
-        if [ "$1" = 2 ]; then printf '910.00 0.00\n' > "$R/proc/uptime"; fi
+        tick=$(( $(alsa_uptime) + $1 ))
+        printf '%s.00 0.00\n' "$tick" > "$R/proc/uptime"
+        if [ -f "$R/service-starting" ] && [ "$tick" -ge "$(cat "$R/service-starting")" ]; then
+            rm "$R/service-starting"
+            record wait-ready
+        fi
+        for event in pair-ready route-change usb-ready; do
+            [ -f "$R/$event" ] || continue
+            read -r when value < "$R/$event"
+            [ "$tick" -ge "$when" ] || continue
+            case "$event" in
+                pair-ready) printf '%s\n' "$value" > "$R/pair-invocation"; record pair-ready ;;
+                route-change) printf '%s\n' "$value" > "$R/route"; record route-change ;;
+                usb-ready) printf '%s\n' "$value" > "$R/index"; record usb-ready ;;
+            esac
+            rm "$R/$event"
+        done
     }
     timeout() {
         shift
@@ -197,6 +220,7 @@ setup() {
         grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
         case "$case_name:$(test ! -f "$R/rebooted" || say rebooted)" in
             app-restart-fallback:|startup-fallback:rebooted) ;;
+            app-delayed-route:) printf '%s usb_speaker\n' "$(( $(alsa_uptime) + 5 ))" > "$R/route-change" ;;
             startup-later-choice:rebooted) printf 'external_optical\n' > "$R/route" ;;
             *) printf 'usb_speaker\n' > "$R/route" ;;
         esac
@@ -478,7 +502,6 @@ setup_app() {
     # shellcheck disable=SC2329 # The extracted route helper calls this mock.
     alsa_load() { return 0; }
     alsa_update_busy() { [ -f "$R/updating" ]; }
-    configd_up() { return 0; }
     secure_data() { mkdir -p "$DATA"; }
     note_prev() { write_file "$PREV" "$(sound_get)"; }
     write_file() { printf '%s\n' "$2" > "$1.new" && mv "$1.new" "$1"; }
@@ -495,7 +518,7 @@ setup_app() {
     sp_mount_layout() { if [ -f "$R/mounted" ]; then say bound; else say clear; fi; }
     lg_handback() {
         [ "$1" = require-output ] || return 1
-        route=$(sound_get)
+        route=${3:-}
         [ -n "$route" ] || return 1
         if is_usb "$route"; then
             previous=$(cat "$PREV" 2>/dev/null || :)
@@ -583,8 +606,8 @@ restore-restart'
         check missing "$ALSA_RECORD"
         return 0
     fi
-    if [ "$case_name" = app-activation-uncertain ]; then
-        : > "$R/fail-activation"
+    if [ "$case_name" = app-activation-uncertain ] || [ "$case_name" = app-restart-deadline ]; then
+        if [ "$case_name" = app-activation-uncertain ]; then : > "$R/fail-activation"; fi
         if cmd_alsa_app on; then die "Accepted a failed activation restart."; fi
         check test "$(alsa_app_status)" = 'recovery-needed Activation or restoration is incomplete.'
         if cmd_alsa_app off; then die "Accepted an uncertain activation after recovery."; fi
@@ -667,7 +690,12 @@ activation-restart'
     check grep -Fxq "S=$ALSA_SCRIPT" "$HOOK"
     app_trace="activation-restart
 profile-on
-rediscover
+rediscover"
+    if [ "$case_name" = app-delayed-route ]; then
+        app_trace="$app_trace
+route-change"
+    fi
+    app_trace="$app_trace
 handback $app_expected_route
 watch-start"
     if [ "$case_name" != app-missing-player ]; then
@@ -761,6 +789,12 @@ $app_trace"
     esac
     check cmd_alsa_app off
     case "$case_name" in
+        app-delayed-off-route)
+            check test "$(grep -c restore-restart "$R/trace")" = 1
+            check test "$(tail -3 "$R/trace")" = 'restore-restart
+route-change
+handback external_arc'
+            ;;
         app-other-owner)
             check test "$(owners)" = app.tivibro.tv
             check test -f "$ADDED"
@@ -786,16 +820,16 @@ $app_trace"
 )
 
 for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route app-generation-changed app-generation-missing \
-    app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
+    app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain app-restart-deadline \
     app-reboot app-shared-deleted app-mixed app-updating app-conflict app-foreign-hook app-hook-replaced \
-    app-native-changed app-runtime-after-restart app-off-after-eligibility-change app-probe-fails app-missing-player app-usb-start app-speaker-start app-restart-fallback app-replaced-link app-other-owner app-restore-uncertain; do
+    app-native-changed app-runtime-after-restart app-off-after-eligibility-change app-probe-fails app-missing-player app-usb-start app-speaker-start app-delayed-route app-delayed-off-route app-restart-fallback app-replaced-link app-other-owner app-restore-uncertain; do
     app_case "$app_test"
     passed=$((passed + 1))
     printf 'ok   %s\n' "$app_test"
 done
 printf '%s ALSA lifecycle tests passed\n' "$passed"
 
-for situation in earc usb fallback later-choice absent different native ambiguous foreign-link foreign-owner failed-restart readiness uninstalled storage-unavailable replaced updating; do
+for situation in earc usb fallback later-choice absent different native ambiguous foreign-link foreign-owner failed-restart readiness delayed-usb uninstalled storage-unavailable replaced updating; do
     (
         case_name="startup-$situation"
         setup_app "$case_name"
@@ -821,7 +855,11 @@ for situation in earc usb fallback later-choice absent different native ambiguou
         case "$situation" in
             absent) : > "$R/index" ;;
             fallback|later-choice) printf 'external_arc\n' > "$R/route" ;;
-            readiness) : > "$R/service-starting" ;;
+            readiness) printf '%s\n' "$(( $(alsa_uptime) + 6 ))" > "$R/service-starting" ;;
+            delayed-usb)
+                : > "$R/index"
+                printf '%s 2\n' "$(( $(alsa_uptime) + 7 ))" > "$R/usb-ready"
+                ;;
             different) printf '5679\n' > "$R/sys/devices/trial/idProduct" ;;
             native) : > "$R/native-tuple" ;;
             ambiguous) printf '2\n3\n' > "$R/index" ;;
@@ -891,7 +929,7 @@ activation-restart'
         check test "$(alsa_app_status)" = armed
         check cmd_alsa_app reconcile
         case "$situation" in
-            earc) route_trace='handback external_arc' ;;
+            earc|delayed-usb) route_trace='handback external_arc' ;;
             fallback) route_trace='select usb_speaker' ;;
             *) route_trace='' ;;
         esac
@@ -901,8 +939,16 @@ profile-on
 rediscover"
         if [ -n "$route_trace" ]; then startup_trace="$startup_trace
 $route_trace"; fi
-        if [ "$situation" = readiness ]; then startup_trace="wait-ready
-$startup_trace"; fi
+        case "$situation" in
+            delayed-usb) startup_trace="usb-ready
+$startup_trace" ;;
+            readiness) startup_trace='wait-ready
+probe
+activation-restart
+pair-ready
+profile-on
+rediscover' ;;
+        esac
         check expect_trace "$startup_trace
 watch-start"
         check test "$(cat "$ALSA_STORE/startup")" = "$saved_startup"

@@ -32,7 +32,7 @@ setup() {
     unset UA_COPY_ONCE FAKE_ALSALOOP_FAIL FAKE_ARECORD_FAIL FAKE_COPY_SECS FAKE_UNDERRUNS UA_UACOPY FAKE_UACOPY_EXIT
     unset FAKE_MOUNT_FAIL FAKE_SP_NONE FAKE_RESCAN_IGNORED FAKE_RESCAN_FAIL FAKE_PROFILE_DETACH_PEERS
     unset FAKE_SUB_HOLD UA_WATCH_TRIES UA_WATCH_RETRY
-    unset FAKE_CONFIGD_DOWN FAKE_SET_FAIL FAKE_SOUND_FAIL FAKE_MOD_FAIL FAKE_INSTALL_FAIL FAKE_SIG FAKE_IPK_URL FAKE_IPK_V FAKE_CL_SIG
+    unset FAKE_CONFIGD_DOWN FAKE_SET_FAIL FAKE_SOUND_FAIL FAKE_SOUND_DELAY FAKE_MOD_FAIL FAKE_INSTALL_FAIL FAKE_SIG FAKE_IPK_URL FAKE_IPK_V FAKE_CL_SIG
     unset UA_RELEASE_BASE UA_API_BASE UA_RELEASE_PUBKEY
     mkdir -p "$UA_ROOT/usr/sbin" "$UA_ROOT/etc/palm/audiod" "$UA_ROOT/var/preferences" "$UA_ROOT/var/run/nyx" \
         "$UA_ROOT/var/lib/webosbrew/init.d" "$UA_ROOT/proc/asound" "$UA_ROOT/sys/module/snd_usb_audio" "$UA_ROOT/tmp" \
@@ -1816,6 +1816,7 @@ EOF
 
 alsa_playback_fixture() {
     setup26
+    ln -s /proc/uptime "$UA_ROOT/proc/uptime"
     plug
     _usb="$UA_ROOT/sys/devices/usb/1-1:1.0"
     mkdir -p "$_usb" "$UA_ROOT/sys/bus/usb" "$UA_ROOT/sys/class/sound/card2" "$T/bin"
@@ -1873,6 +1874,7 @@ test_alsa_ambiguous_playback() {
 
 alsa_profile_fixture() {
     setup26
+    printf '10.00 0.00\n' > "$UA_ROOT/proc/uptime"
     export PATH="$T/bin:$PATH"
     mkdir -p "$T/bin" "$UA_ROOT/proc/sys/kernel/random"
     # Model root-owned fixture files when CI runs as an unprivileged user.
@@ -1885,7 +1887,14 @@ else
     command -p stat "$@"
 fi
 EOF
-    chmod +x "$T/bin/stat"
+    # Advance the test clock without making each readiness failure wait.
+    cat > "$T/bin/sleep" <<'EOF'
+#!/bin/sh
+case "$1" in ''|*[!0-9]*) command -p sleep "$@"; exit $? ;; esac
+read -r uptime _ < "$UA_ROOT/proc/uptime" || exit 1
+printf '%s.00 0.00\n' "$(( ${uptime%%.*} + $1 ))" > "$UA_ROOT/proc/uptime"
+EOF
+    chmod +x "$T/bin/stat" "$T/bin/sleep"
     chmod 1777 "$UA_ROOT/tmp"
     printf 'tmpfs %s/tmp tmpfs rw 0 0\n' "$UA_ROOT" >> "$UA_ROOT/proc/mounts"
     profile_boot=g11111111111111111111111111111111
@@ -1995,7 +2004,7 @@ test_alsa_profile_partial() {
     check "clears the owned mount even when LIVE is already off" no_mounts
     check "rescans stock profile" called debug/rescan
     check "retains metadata until the service restart can be verified" test -f "$profile_record"
-    check "blocked only by missing mock service stack" has 'restart scope could not be verified'
+    check "blocked only by missing mock service stack" has 'audio services did not become ready'
     alsa_profile_finish_after_reboot
 }
 
@@ -2012,7 +2021,7 @@ test_alsa_profile_rescan_failure() {
     : > "$UA_ROOT/.luna.log"
     run off --accept-audio-restarts
     check "same-boot recovery retries the rescan with no bind left" called debug/rescan
-    check "same-boot recovery proceeds to the checked restart" has 'restart scope could not be verified'
+    check "same-boot recovery proceeds to the checked restart" has 'audio services did not become ready'
     alsa_profile_finish_after_reboot
 }
 
@@ -2043,12 +2052,10 @@ test_alsa_profile_foreign_mount() {
 run_profile_helper() {
     sed '/^# -* main$/,$d' "$ROOT/usb-audio.sh" > "$T/profile-helpers"
     cat >> "$T/profile-helpers" <<'EOF'
-# Use the real Off transaction and filesystem checks. Only the reviewed
-# firmware digest and the TV service/restart boundary are simulated here.
+# Use the real Off transaction and filesystem checks with fake audio services.
 recover_profile() {
     mode
     alsa_load || return 1
-    alsa_config_clear() { [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ]; }
     alsa_scope() { return 0; }
     alsa_quiet() { return 0; }
     alsa_running() {
@@ -2062,7 +2069,7 @@ recover_profile() {
         elif [ -f "$R/.audio-restarted" ]; then say '104 pair-after'; else say '103 pair-before'; fi
     }
     alsa_ctl() {
-        [ "$1:$2" = restart:audiooutputd.service ] || return 1
+        [ "$1:$2:$3" = restart:audiooutputd.service:--no-block ] || return 1
         [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] &&
             [ "$(sp_mount_layout "$SP_SRC-$app_nonce")" = clear ] &&
             grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf" || return 1
@@ -2104,6 +2111,22 @@ test_alsa_profile_recover_propagated() {
     check "Sound Out remains eARC" is "$(sound)" external_arc
 }
 
+test_alsa_profile_delayed_handback() {
+    alsa_profile_fixture
+    alsa_profile_mount bound
+    alsa_profile_link
+    printf 'usb_speaker\n' > "$UA_ROOT/.sound"
+    printf '35\n' > "$UA_ROOT/.tv-volume-tv_speaker_external_arc"
+    export FAKE_SOUND_DELAY=7
+    run_profile_helper recover_profile
+    check "Off waited for the delayed Sound Out acknowledgment" is "$RC" 0
+    check "the remembered output is selected" is "$(sound)" tv_speaker_external_arc
+    check "the final fallback volume was capped" is "$(cat "$UA_ROOT/.tv-volume")" 10
+    check "original mute state restored" test ! -f "$UA_ROOT/.tv-muted"
+    check "handoff was requested once" is "$(grep -c 'setSystemSettings.*soundOutput' "$UA_ROOT/.luna.log")" 1
+    check "recovery state removed" test ! -e "$profile_record"
+}
+
 test_alsa_profile_residual_aliases() {
     alsa_profile_fixture
     cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
@@ -2112,7 +2135,7 @@ test_alsa_profile_residual_aliases() {
     "$UA_UMOUNT" -l "$profile_ram"
     run off --accept-audio-restarts
     check "Off clears residual aliases without either primary mount" no_mounts
-    check "Off reaches the checked restart" has 'restart scope could not be verified'
+    check "Off reaches the checked restart" has 'audio services did not become ready'
     check "retains recovery metadata until restart is verified" test -f "$profile_record"
 }
 
@@ -2176,7 +2199,7 @@ t usb_playback_with_capture_only test_usb_playback_with_capture_only
 t alsa_armed_report test_alsa_armed_report
 for c in alsa_profile_activation_conflict alsa_profile_ram_only alsa_profile_before_rescan \
     alsa_profile_rescan_failure alsa_profile_flag_still_enabled alsa_profile_foreign_mount alsa_profile_other_owner \
-    alsa_profile_propagated_activation alsa_profile_recover_propagated alsa_profile_residual_aliases \
+    alsa_profile_propagated_activation alsa_profile_recover_propagated alsa_profile_delayed_handback alsa_profile_residual_aliases \
     alsa_profile_alias_conflicts; do
     t "$c" "test_$c"
 done
