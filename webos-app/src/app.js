@@ -185,7 +185,7 @@
         var choosingAlsa = s.outputChoice === 'alsa' && !on;
         if (pending && !armed) {
             dot = 'dot-warn'; headCls = 'part'; head = alsaLabel(s);
-            sub = T('Use the USB sound control to restore stock audio.');
+            sub = T('Choose Restore stock audio to finish recovery.');
         } else if (s.state === 'on' && copy) {
             dot = 'dot-ok'; headCls = 'lit';
             head = T('Speakers + USB');
@@ -293,6 +293,8 @@
         var on = s.state === 'on' || s.state === 'lg';
         var d = s.device || {};
         var pending = alsaPending(s), recover = pending && alsaState(s) !== 'armed';
+        $('main-label').textContent = recover ? T('Restore stock audio') : T('USB sound');
+        $('tog-main').style.display = recover ? 'none' : '';
         $('tog-main').className = 'tog' + (on ? ' on' : '');
         var hint;
         if (s.state === 'unavailable') { hint = T('not available on this TV'); }
@@ -305,7 +307,7 @@
         var copy = s.output === 'copy', cp = s.copy || {};
         if (on && copy) { $('main-hint').textContent = T('speakers + USB, and again at every start'); }
         else if (!on && copy && s.state !== 'unavailable') { $('main-hint').textContent = T('a copy of the TV\'s sound for a USB device'); }
-        if (pending) { $('main-hint').textContent = recover ? T('restore stock audio') : T('ALSA compatibility is armed for this session'); }
+        if (pending) { $('main-hint').textContent = recover ? '' : T('ALSA compatibility is armed for this session'); }
         else if (!on && s.outputChoice === 'alsa') { $('main-hint').textContent = T('check USB compatibility and ask before restarting audio'); }
         $('output-row').style.display = !pending && (s.state === 'unavailable' || s.state === 'lg') ? 'none' : '';
         $('output-row').className = 'btn';
@@ -518,7 +520,7 @@
         confirm(T('Restore stock audio?'),
             p(esc(T('Turning off ALSA compatibility may restart LG\'s audio services and briefly interrupt sound.'))),
             function () {
-                act(T('Turning USB sound off'), 'off --accept-audio-restarts', function (ok, text, s) {
+                act(T('Restoring stock audio'), 'off --accept-audio-restarts', function (ok, text, s) {
                     if (ok && s && !alsaPending(s) && after) { after(); return; }
                     if (ok && s && !alsaPending(s)) { message(T('Stock audio restored'), text ? pre(text) : ''); return; }
                     message(T('Recovery needed'), p(esc(T('Finish restoring stock audio before switching outputs or updating.'))) + (text ? pre(text) : ''));

@@ -21,6 +21,7 @@
     var NAMES = { en: 'English', ru: 'Русский', es: 'Español' };
 
     var es = {
+        'Restoring stock audio': 'Restaurando el audio original',
         'Stock audio restored': 'Audio original restaurado',
         'Automatic': 'Automático',
         'Native LG': 'Salida nativa de LG',
@@ -29,9 +30,9 @@
         'Armed': 'Preparada',
         'Stale': 'Ya no está activa',
         'Recovery needed': 'Se necesita restaurar el audio',
-        'Use the USB sound control to restore stock audio.': 'Usa el control de sonido USB para restaurar el audio original.',
+        'Choose Restore stock audio to finish recovery.': 'Elige Restaurar el audio original para completar la recuperación.',
         'ALSA compatibility': 'Compatibilidad ALSA',
-        'restore stock audio': 'restaurar el audio original',
+        'Restore stock audio': 'Restaurar el audio original',
         'ALSA compatibility is armed for this session': 'la compatibilidad ALSA está preparada para esta sesión',
         'check USB compatibility and ask before restarting audio': 'comprobar la compatibilidad y pedir permiso para reiniciar el audio',
         'restore stock audio first': 'restaura primero el audio original',
@@ -355,6 +356,7 @@
     };
 
     var ru = {
+        'Restoring stock audio': 'Восстановление штатного звука',
         'Stock audio restored': 'Штатный звук восстановлен',
         'Automatic': 'Автоматически',
         'Native LG': 'Штатный вывод LG',
@@ -363,9 +365,9 @@
         'Armed': 'Готова',
         'Stale': 'Состояние устарело',
         'Recovery needed': 'Требуется восстановление',
-        'Use the USB sound control to restore stock audio.': 'Восстановите штатный звук через переключатель USB-звука.',
+        'Choose Restore stock audio to finish recovery.': 'Выберите «Восстановить штатный звук», чтобы завершить восстановление.',
         'ALSA compatibility': 'Совместимость ALSA',
-        'restore stock audio': 'восстановить штатный звук',
+        'Restore stock audio': 'Восстановить штатный звук',
         'ALSA compatibility is armed for this session': 'совместимость ALSA готова в этом сеансе',
         'check USB compatibility and ask before restarting audio': 'проверить совместимость и спросить перед перезапуском звука',
         'restore stock audio first': 'сначала восстановите штатный звук',

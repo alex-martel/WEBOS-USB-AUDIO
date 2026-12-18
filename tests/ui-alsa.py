@@ -124,7 +124,9 @@ with sync_playwright() as playwright:
 
     page = open_app(browser, power="on", choice="lg", alsa="stale", failRestore=True)
     expect(page.locator("#headline")).to_have_text("Stale")
-    page.locator("#use-row").click()
+    expect(page.locator("#main-label")).to_have_text("Restore stock audio")
+    expect(page.locator("#tog-main")).to_be_hidden()
+    main(page)
     title(page, "Restore stock audio?")
     page.keyboard.press("Escape")
     pick(page, 1)
@@ -136,6 +138,8 @@ with sync_playwright() as playwright:
     for incomplete in (True, False):
         page = open_app(browser, power="off", alsa="recovery-needed", incompleteRestore=incomplete)
         expect(page.locator("#headline")).to_have_text("Recovery needed")
+        expect(page.locator("#main-label")).to_have_text("Restore stock audio")
+        expect(page.locator("#tog-main")).to_be_hidden()
         main(page)
         title(page, "Restore stock audio?")
         page.keyboard.press("Escape")
@@ -147,6 +151,8 @@ with sync_playwright() as playwright:
         if incomplete:
             title(page, "Recovery needed")
         else:
+            expect(page.locator("#main-label")).to_have_text("USB sound")
+            assert page.locator("#tog-main").evaluate("(el) => el.style.display") == ""
             title(page, "Update to v1.4.0?")
             page.keyboard.press("Enter")
             commands(page, "off --accept-audio-restarts", "update-install")
