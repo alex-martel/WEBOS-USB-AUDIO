@@ -80,7 +80,7 @@ setup() {
     is_root() { return 0; }
     LUNA=false
     alsa_dir_ok() { [ -d "$1" ] && [ ! -L "$1" ]; }
-    alsa_scope() { [ ! -f "$R/bad-scope" ]; }
+    alsa_scope() { [ ! -f "$R/bad-scope" ] && [ ! -f "$R/service-starting" ]; }
     alsa_quiet() { return 0; }
     alsa_player_loader() { printf '%s\n' "$R/lib/ld-linux.so.3"; }
     alsa_running() {
@@ -171,13 +171,17 @@ setup() {
     copying() { return 1; }
     copy_pid() { return 1; }
     sleep() {
+        if [ -f "$R/service-starting" ]; then rm "$R/service-starting"; record wait-ready; fi
         if [ "$1" = 2 ]; then printf '910.00 0.00\n' > "$R/proc/uptime"; fi
     }
     timeout() {
         shift
         [ "$1:$2:$3:$4" = "udevadm:trigger:--action=add:$R/sys/devices/trial/interface" ] || return 1
         record rediscover
-        printf 'usb_speaker\n' > "$R/route"
+        if [ -f "$R/app-test" ]; then
+            grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
+        fi
+        if [ "$case_name" != startup-fallback ] || [ ! -f "$R/rebooted" ]; then printf 'usb_speaker\n' > "$R/route"; fi
         case "$case_name" in
             endpoint-changes) printf '2\n' > "$R/endpoint" ;;
             unexpected-restart) printf '3\n' > "$R/invocation" ;;
@@ -892,7 +896,9 @@ activation-restart'
         check test "$(grep -c restart "$R/trace")" = 2
         return 0
     fi
-    if [ "$case_name" = app-speaker-start ]; then printf 'tv_speaker\n' > "$R/route"; fi
+    app_expected_route=external_arc
+    if [ "$case_name" = app-speaker-start ]; then app_expected_route=tv_speaker; fi
+    printf '%s\n' "$app_expected_route" > "$R/route"
     check cmd_alsa_app on A7P 2
     check test "$(alsa_app_status)" = armed
     check test "$(owners)" = "$APP_ID"
@@ -901,11 +907,13 @@ activation-restart'
     check cmp -s "$HERE/alsa/session.sh" "$ALSA_STORE/alsa/session.sh"
     check test ! -e "$ALSA_STORE/alsa/trial.sh"
     check grep -Fxq "S=$ALSA_SCRIPT" "$HOOK"
-    check expect_trace 'probe
+    check expect_trace "probe
 activation-restart
 profile-on
 rediscover
-watch-start'
+handback $app_expected_route
+watch-start"
+    check test "$(sound_get)" = "$app_expected_route"
     case "$case_name" in
         app-hotplug)
             gate=$(stat -c '%i' "$ALSA_SESSION/gate.conf")
@@ -932,8 +940,10 @@ watch-start'
             ;;
         app-deliberate-route)
             printf 'tv_speaker\n' > "$R/route"
+            : > "$R/trace"
             ;;
         app-remembered-route)
+            printf 'usb_speaker\n' > "$R/route"
             printf 'tv_speaker_external_arc\n' > "$PREV"
             ;;
         app-shared-deleted)
@@ -969,6 +979,8 @@ watch-start'
             return 0
             ;;
         app-other-owner)
+            printf 'usb_speaker\n' > "$R/route"
+            : > "$R/trace"
             printf 'app.tivibro.tv\n' >> "$OWNERS"
             ;;
         app-restore-uncertain)
@@ -1016,7 +1028,7 @@ for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable a
 done
 printf '%s ALSA lifecycle tests passed\n' "$passed"
 
-for situation in earc usb fallback absent different native ambiguous foreign-link foreign-owner failed-restart; do
+for situation in earc usb fallback absent different native ambiguous foreign-link foreign-owner failed-restart readiness; do
     (
         case_name="startup-$situation"
         setup_app "$case_name"
@@ -1024,7 +1036,7 @@ for situation in earc usb fallback absent different native ambiguous foreign-lin
         printf 'external_arc\n' > "$R/route"
         check cmd_alsa_app startup
         case "$situation" in
-            usb|fallback|absent)
+            usb|fallback|absent|readiness)
                 printf 'usb_speaker\n' > "$R/route"
                 check alsa_save_sound_out
                 check grep -Fxq 'A7P 1234:5678 usb_speaker' "$ALSA_STORE/startup"
@@ -1040,7 +1052,8 @@ for situation in earc usb fallback absent different native ambiguous foreign-lin
         : > "$R/rebooted"
         : > "$R/trace"
         case "$situation" in
-            absent) : > "$R/index"; printf 'external_arc\n' > "$R/route" ;;
+            absent) : > "$R/index" ;;
+            readiness) : > "$R/service-starting" ;;
             different) printf '5679\n' > "$R/sys/devices/trial/idProduct" ;;
             native) : > "$R/native-tuple" ;;
             ambiguous) printf '2\n3\n' > "$R/index" ;;
@@ -1075,22 +1088,34 @@ activation-restart'
         if [ "$situation" = absent ]; then
             check test "$(alsa_app_status)" = waiting
             check missing "$alsa_link"
-            check test ! -s "$R/trace"
+            check expect_trace 'handback external_arc'
             printf '2\n' > "$R/index"
             check cmd_alsa_app reconcile
-            check test ! -s "$R/trace"
+            check expect_trace 'handback external_arc'
+            : > "$R/trace"
             check cmd_alsa_app resume
         fi
         check test "$(alsa_app_status)" = armed
         check cmd_alsa_app reconcile
-        check expect_trace 'probe
+        case "$situation" in
+            earc) route_trace='handback external_arc' ;;
+            fallback) route_trace='handback usb_speaker' ;;
+            *) route_trace='' ;;
+        esac
+        startup_trace="probe
 activation-restart
 profile-on
-watch-start'
+rediscover"
+        if [ -n "$route_trace" ]; then startup_trace="$startup_trace
+$route_trace"; fi
+        if [ "$situation" = readiness ]; then startup_trace="wait-ready
+$startup_trace"; fi
+        check expect_trace "$startup_trace
+watch-start"
         check test "$(cat "$ALSA_STORE/startup")" = "$saved_startup"
         check test "$(cat "$PREV")" = external_arc
         case "$situation" in
-            usb) check test "$(sound_get)" = usb_speaker ;;
+            usb|fallback|readiness|absent) check test "$(sound_get)" = usb_speaker ;;
             *) check test "$(sound_get)" = external_arc ;;
         esac
         if [ "$situation" = earc ]; then
@@ -1106,6 +1131,8 @@ watch-start'
             check expect_trace 'probe
 activation-restart
 profile-on
+rediscover
+handback external_arc
 watch-start'
         fi
         check cmd_alsa_app off

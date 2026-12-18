@@ -876,6 +876,7 @@
     [
         [/^ALSA compatibility is not waiting for the USB device\.$/, 'La compatibilidad ALSA no está esperando el dispositivo USB.', 'Совместимость ALSA сейчас не ожидает USB-устройство.'],
         [/^The ALSA runtime generation could not be verified\.$/, 'No se pudo verificar la sesión del sistema para ALSA.', 'Не удалось проверить метку загрузки ALSA.'],
+        [/^Could not restore the selected Sound Out\.  Choose an output in LG settings\.$/, 'No se pudo restaurar la salida de sonido seleccionada.  Elige una salida en los ajustes de LG.', 'Не удалось восстановить выбранный выход звука.  Выберите выход в настройках LG.'],
         [/^The previous ALSA session still has live state\.$/, 'La sesión ALSA anterior todavía está activa.', 'Предыдущий сеанс ALSA всё ещё активен.'],
         [/^This ALSA record does not need legacy boot recovery\.$/, 'Este registro ALSA no necesita la recuperación de arranque anterior.', 'Эта запись ALSA не требует восстановления старого формата загрузки.'],
         [/^Use alsa-recover-legacy from the updated app or checkout\.$/, 'Ejecuta alsa-recover-legacy desde la aplicación actualizada o la copia de desarrollo.', 'Выполните alsa-recover-legacy из обновлённого приложения или копии проекта.'],

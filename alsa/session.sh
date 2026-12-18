@@ -404,9 +404,7 @@ alsa_preflight() {
         esac
     fi
     alsa_idle_native "${4:-}" || die "Start with native USB and the copier off, no shared users, and the starting Sound Out still selected."
-    if ! alsa_scope || ! alsa_old=$(alsa_running); then
-        die "The stock audio service or restart scope could not be verified."
-    fi
+    alsa_preflight_services "${4:-}" || die "The stock audio service or restart scope could not be verified."
     if ! alsa_player=$(command -v aplay) || ! alsa_loader=$(alsa_player_loader "$alsa_player"); then
         die "The stock player could not be verified against the audio service's libasound."
     fi
@@ -415,6 +413,14 @@ alsa_preflight() {
 '*}" != convert ]; then
         die "The endpoint no longer needs playback conversion."
     fi
+}
+
+alsa_preflight_services() {
+    for attempt in 1 2 3; do
+        if alsa_scope && alsa_old=$(alsa_running); then return 0; fi
+        [ "$1" = startup ] && [ "$attempt" -lt 3 ] || return 1
+        sleep 1
+    done
 }
 
 alsa_stock_matches() { alsa_hash_matches "$alsa_stock" "$alsa_digest"; }
@@ -486,6 +492,29 @@ alsa_discover_active() {
         ! timeout 5 udevadm trigger --action=add "$alsa_path"; then
         die "Targeted USB rediscovery did not complete."
     fi
+}
+
+alsa_restore_route() {
+    desired=$alsa_previous
+    if [ "$1" = startup ]; then desired=$startup_route; fi
+    # LG can select USB after udevadm has already returned. Give a non-USB
+    # route a bounded window to detect that change, then restore it once.
+    for observation in 1 2 3 4; do
+        current=$(sound_get)
+        [ -n "$current" ] || return 1
+        if [ "$current" != "$desired" ]; then
+            if [ "$current" != usb_speaker ] && [ "$current" != "$alsa_previous" ]; then
+                # A saved USB route can fall back during LG's restart.
+                [ "$1:$desired" = startup:usb_speaker ] &&
+                    { [ "$current" = "$app_output" ] || [ "$current" = "$(cat "$PREV" 2>/dev/null)" ]; } || return 0
+            fi
+            [ "$desired" != usb_speaker ] || [ "$(alsa_endpoint)" = "$alsa_target" ] || return 1
+            sound_handback "$desired"
+            return
+        fi
+        if [ "$desired" = usb_speaker ] || [ "$observation" = 4 ]; then return 0; fi
+        sleep 1
+    done
 }
 
 # The pair has passed a full inspection at this transition. Check that
@@ -751,7 +780,12 @@ alsa_app_arm() {
     if ! write_file "$ADDED" 1 || ! owner_add "$app_owner" || ! sp_on "$SP_SRC-$app_nonce"; then
         die "Could not enable native USB for the compatibility owner."
     fi
-    if [ "$1" = recovery-hook ]; then alsa_discover_active; fi
+    alsa_discover_active
+    if ! alsa_restore_route "$1"; then
+        lg_handback require-output "$app_output" ||
+            die "Could not verify stock Sound Out after restoration."
+        say "Could not restore the selected Sound Out.  Choose an output in LG settings."
+    fi
     if ! alsa_invocations_match "$alsa_active"; then
         die "An audio service changed during USB rediscovery."
     fi
@@ -827,6 +861,7 @@ alsa_app_resume() {
     [ -r "$ASOUND/cards" ] || die "Could not establish the USB playback capabilities."
     if ! alsa_index=$(alsa_find_index); then
         [ -z "$(usb_playback_entries)" ] || die "Connect exactly one USB playback endpoint for ALSA compatibility."
+        lg_handback require-output "$app_output" || die "Could not verify stock Sound Out after restoration."
         alsa_app_phase waiting || return 1
         say "ALSA compatibility is waiting for the approved USB device."
         return 0
