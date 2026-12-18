@@ -32,7 +32,7 @@ sh /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh status
 sh /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh off --accept-audio-restarts
 ```
 
-Development builds that used kernel boot IDs or a record inside the shared data directory can use the [`786b192` checkout](https://github.com/alex-martel/WEBOS-USB-AUDIO/tree/786b192f88c9583a16fb01626200dece58e2fc9f) after review.  Use its `off --accept-audio-restarts` for shared-directory records and `alsa-recover-legacy` for kernel-ID records after verifying expired state.  Current managed-generation installations can use their own recovery copy.  Keep unknown configurations and old development state under `/run` for review.
+Development builds that used kernel boot IDs or a record inside the shared data directory can use the [`786b192` checkout](https://github.com/alex-martel/WEBOS-USB-AUDIO/tree/786b192f88c9583a16fb01626200dece58e2fc9f) after review.  Use its `off --accept-audio-restarts` for shared-directory records and `alsa-recover-legacy` for kernel-ID records after verifying expired state.  Current managed-generation installations can use their own recovery copy.  If a development build already removed its record and left a lock without a generation, a full TV restart clears that old temporary directory.  Keep unknown configurations and old development state under `/run` for review.
 
 ## Packaged C3 validation
 

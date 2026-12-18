@@ -235,13 +235,16 @@ expect_trace() { [ "$(cat "$R/trace")" = "$1" ]; }
     if alsa_runtime_ok; then die "A symlinked private parent was accepted."; fi
     rm "$ALSA_RUNTIME"
     mkdir -m 700 "$ALSA_RUNTIME"
+    : > "$ALSA_RUNTIME/lock"
     if foreign_path=$ALSA_RUNTIME alsa_runtime_ok; then die "A foreign-owned private parent was accepted."; fi
+    if (alsa_lock); then die "An older unmanaged lock was allowed to seed a new generation."; fi
+    rm "$ALSA_RUNTIME/lock"
     ln -s "$R/unrelated" "$ALSA_RUNTIME/lock"
     if alsa_runtime_ok; then die "A dangling lock was accepted."; fi
     rm "$ALSA_RUNTIME/lock"
     mkdir "$ALSA_RUNTIME/lock"
     if alsa_runtime_ok; then die "A directory in place of the lock was accepted."; fi
-    rmdir "$ALSA_RUNTIME/lock"
+    rmdir "$ALSA_RUNTIME/lock" "$ALSA_RUNTIME"
 
     alsa_lock
     first_generation=$(alsa_boot_generation)

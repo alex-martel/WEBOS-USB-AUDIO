@@ -261,10 +261,8 @@ alsa_runtime_ok() (
         return 1
     if [ ! -e "$ALSA_RUNTIME" ] && [ ! -L "$ALSA_RUNTIME" ]; then return 0; fi
     [ ! -L "$ALSA_RUNTIME" ] && [ -d "$ALSA_RUNTIME" ] &&
-    [ "$(stat -c '%u %a' "$ALSA_RUNTIME")" = "0 700" ] || return 1
-    lock="$ALSA_RUNTIME/lock"
-    if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then return 0; fi
-    alsa_private_file "$lock"
+    [ "$(stat -c '%u %a' "$ALSA_RUNTIME")" = "0 700" ] &&
+        alsa_private_file "$ALSA_RUNTIME/lock"
 )
 
 alsa_legacy_present() {
@@ -549,26 +547,9 @@ alsa_lock() {
         ) || :
     fi
     alsa_runtime_ok && [ -d "$ALSA_RUNTIME" ] || die "The private ALSA runtime under /tmp is unavailable."
-    lock="$ALSA_RUNTIME/lock"
-    if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
-        if [ -e "$ALSA_RUNTIME/generation" ] || [ -L "$ALSA_RUNTIME/generation" ]; then
-            die "The ALSA session lock is unavailable."
-        fi
-        (set -C; : > "$lock") 2>/dev/null || :
-    fi
-    alsa_private_file "$lock" ||
-        die "The ALSA session lock is unavailable."
-    exec 9>>"$lock"
+    exec 9>>"$ALSA_RUNTIME/lock"
     flock -n 9 || die "Another ALSA operation holds the lock."
-    if alsa_boot_generation >/dev/null; then return 0; fi
-    if [ -e "$ALSA_RUNTIME/generation" ] || [ -L "$ALSA_RUNTIME/generation" ]; then
-        die "The ALSA runtime generation could not be verified."
-    fi
-    # Seed a lock left by older builds only without a live or durable session.
-    if alsa_recovery_pending || [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then
-        die "The ALSA runtime generation could not be verified."
-    fi
-    alsa_create_generation "$ALSA_RUNTIME" || die "The ALSA runtime generation could not be verified."
+    alsa_boot_generation >/dev/null || die "The ALSA runtime generation could not be verified."
 }
 
 # Status uses the existing lock without creating files or waiting.
@@ -664,8 +645,7 @@ alsa_create_generation() (
 )
 
 alsa_boot_generation() (
-    alsa_runtime_ok && alsa_private_file "$ALSA_RUNTIME/lock" &&
-        alsa_private_file "$ALSA_RUNTIME/generation" &&
+    [ -d "$ALSA_RUNTIME" ] && alsa_runtime_ok && alsa_private_file "$ALSA_RUNTIME/generation" &&
         read -r token < "$ALSA_RUNTIME/generation" &&
         [ "$token" = "g${token#g}" ] && alsa_valid_invocation "${token#g}" &&
         [ "$(cat "$ALSA_RUNTIME/generation")" = "$token" ] &&
