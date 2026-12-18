@@ -196,7 +196,17 @@ with sync_playwright() as playwright:
     commands(page, "alsa-resume --accept-audio-restarts")
     expect(page.locator("#facts")).to_contain_text("Armed")
     page.close()
+    page = open_app(browser, power="off", alsa="working", startup=True)
+    expect(page.locator("#headline")).to_have_text("Working on it…")
+    expect(page.locator("#main-label")).to_have_text("Working on it…")
+    expect(page.locator("#use-row")).to_be_hidden()
+    expect(page.locator('[data-action="main"]')).to_have_class("btn disabled")
+    commands(page)
+    page.evaluate("window.fixture.alsa = 'armed'; window.fixture.power = 'on'; document.dispatchEvent(new Event('webOSRelaunch'))")
+    expect(page.locator("#facts")).to_contain_text("Armed")
+    expect(page.locator("#main-label")).to_have_text("USB sound")
+    page.close()
     browser.close()
 
 assert not errors, errors
-print("11 packaged UI scenarios passed")
+print("12 packaged UI scenarios passed")

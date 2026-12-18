@@ -6,6 +6,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 - Added experimental Native LG with ALSA compatibility for reviewed C3 systems.  Compatible USB devices use stock Native LG.  Format conversion and recovery ask before restarting audio.
 - Compatibility keeps the current Sound Out on manual activation.  Opt-in startup restores the saved route and waits for explicit resume if the approved USB device is absent.
+- Startup shows when compatibility is still being set up.  Restoring USB as Sound Out leaves its saved volume to LG, and unplug protection still caps the fallback output.
 - Added a standalone playback probe and a pinned recovery copy for use after an external update or uninstall.
 
 ## [1.3.0] - 2026-12-15

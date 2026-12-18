@@ -333,11 +333,9 @@ alsa_idle_native() {
     ! copying && ! sp_mounted &&
     ! copy_pid >/dev/null && ! watch_pid >/dev/null &&
     check_all && [ -z "$LIVE$STOCK" ] && [ "$KERNEL" = ready ] || return 1
-    idle_route=$(sound_get)
-    if [ "$idle_route" = "$alsa_previous" ]; then return 0; fi
-    # LG can fall back from the preboot USB route while the native flag is off.
-    [ "${1:-}" = startup ] && [ "$alsa_previous" = usb_speaker ] &&
-        [ -n "$idle_route" ] && ! is_usb "$idle_route"
+    # During startup LG can change Sound Out as it restarts. The saved
+    # route is restored after arming without weakening the ownership checks.
+    [ "${1:-}" = startup ] || [ "$(sound_get)" = "$alsa_previous" ]
 }
 
 alsa_find_index() {
@@ -504,13 +502,15 @@ alsa_restore_route() {
         current=$(sound_get)
         [ -n "$current" ] || return 1
         if [ "$current" != "$desired" ]; then
-            if [ "$current" != usb_speaker ] && [ "$current" != "$alsa_previous" ]; then
-                # A saved USB route can fall back during LG's restart.
-                [ "$1:$desired" = startup:usb_speaker ] &&
-                    { [ "$current" = "$app_output" ] || [ "$current" = "$(cat "$PREV" 2>/dev/null)" ]; } || return 0
+            if [ "$desired" = usb_speaker ]; then
+                # Only replace the route observed after LG's restart and
+                # native enablement. A later non-USB selection takes priority.
+                [ "$current" = "$2" ] || return 0
+                [ "$(alsa_endpoint)" = "$alsa_target" ] || return 1
+                sound_set "$desired"
+            elif [ "$current" = usb_speaker ] || [ "$current" = "$alsa_previous" ]; then
+                sound_handback "$desired"
             fi
-            [ "$desired" != usb_speaker ] || [ "$(alsa_endpoint)" = "$alsa_target" ] || return 1
-            sound_handback "$desired"
             return
         fi
         if [ "$desired" = usb_speaker ] || [ "$observation" = 4 ]; then return 0; fi
@@ -569,6 +569,14 @@ alsa_lock() {
     fi
     alsa_create_generation "$ALSA_RUNTIME" || die "The ALSA runtime generation could not be verified."
 }
+
+# Status uses the existing lock without creating files or waiting.
+alsa_lock_busy() (
+    [ -f "$ALSA_RUNTIME/lock" ] && alsa_runtime_ok || return 1
+    exec 8<"$ALSA_RUNTIME/lock"
+    flock -n 8
+    [ "$?" -eq 1 ]
+)
 
 # Persistent state owns one generated link and identifies the last restart
 # boundary. The gate, invocation pair and override are per-boot.
@@ -780,8 +788,12 @@ alsa_app_arm() {
     if ! write_file "$ADDED" 1 || ! owner_add "$app_owner" || ! sp_on "$SP_SRC-$app_nonce"; then
         die "Could not enable native USB for the compatibility owner."
     fi
+    route_before_add=''
+    if [ "$1" = startup ] && [ "$startup_route" = usb_speaker ]; then
+        route_before_add=$(sound_get)
+    fi
     alsa_discover_active
-    if ! alsa_restore_route "$1"; then
+    if ! alsa_restore_route "$1" "$route_before_add"; then
         lg_handback require-output "$app_output" ||
             die "Could not verify stock Sound Out after restoration."
         say "Could not restore the selected Sound Out.  Choose an output in LG settings."

@@ -171,7 +171,7 @@
     function outputChoice(s) { return alsaPending(s) ? 'alsa' : (s.outputChoice || 'auto'); }
     function alsaLabel(s) {
         return {
-            disabled: T('Disabled'), armed: T('Armed'), stale: T('Stale'), waiting: T('Waiting for USB'), 'recovery-needed': T('Recovery needed')
+            disabled: T('Disabled'), armed: T('Armed'), stale: T('Stale'), waiting: T('Waiting for USB'), working: T('Working on it…'), 'recovery-needed': T('Recovery needed')
         }[alsaState(s)];
     }
 
@@ -185,8 +185,8 @@
         var choosingAlsa = s.outputChoice === 'alsa' && !on;
         if (pending && !armed) {
             dot = 'dot-warn'; headCls = 'part'; head = alsaLabel(s);
-            sub = alsaState(s) === 'waiting' ? T('Connect the approved USB device, then choose Resume ALSA compatibility.') :
-                T('Choose Restore stock audio to finish recovery.');
+            if (alsaState(s) === 'waiting') { sub = T('Connect the approved USB device, then choose Resume ALSA compatibility.'); }
+            else if (alsaState(s) !== 'working') { sub = T('Choose Restore stock audio to finish recovery.'); }
         } else if (s.state === 'on' && copy) {
             dot = 'dot-ok'; headCls = 'lit';
             head = T('Speakers + USB');
@@ -294,9 +294,9 @@
         var on = s.state === 'on' || s.state === 'lg';
         var d = s.device || {};
         var pending = alsaPending(s), recover = pending && alsaState(s) !== 'armed';
-        var waiting = alsaState(s) === 'waiting';
+        var waiting = alsaState(s) === 'waiting', workingAlsa = alsaState(s) === 'working';
         $('alsa-startup-row').style.display = alsaState(s) === 'armed' && !(s.alsaCompatibility || {}).startup ? '' : 'none';
-        $('main-label').textContent = recover ? T('Restore stock audio') : T('USB sound');
+        $('main-label').textContent = workingAlsa ? T('Working on it…') : (recover ? T('Restore stock audio') : T('USB sound'));
         $('tog-main').style.display = recover ? 'none' : '';
         $('tog-main').className = 'tog' + (on ? ' on' : '');
         var hint;
@@ -305,7 +305,7 @@
         else if (on) { hint = T('on, and again at every start'); }
         else { hint = T('LG\'s own USB headset and speaker output'); }
         $('main-hint').textContent = hint;
-        $('tog-main').parentNode.className = 'btn' + (!pending && (s.state === 'unavailable' || s.state === 'lg') ? ' disabled' : '');
+        $('tog-main').parentNode.className = 'btn' + (workingAlsa || (!pending && (s.state === 'unavailable' || s.state === 'lg')) ? ' disabled' : '');
 
         var copy = s.output === 'copy', cp = s.copy || {};
         if (on && copy) { $('main-hint').textContent = T('speakers + USB, and again at every start'); }
@@ -313,9 +313,9 @@
         if (pending) { $('main-hint').textContent = recover ? '' : T('ALSA compatibility is armed for this session'); }
         else if (!on && s.outputChoice === 'alsa') { $('main-hint').textContent = T('check USB compatibility and ask before restarting audio'); }
         $('output-row').style.display = !pending && (s.state === 'unavailable' || s.state === 'lg') ? 'none' : '';
-        $('output-row').className = 'btn';
+        $('output-row').className = 'btn' + (workingAlsa ? ' disabled' : '');
         $('output-hint').textContent = outputName(outputChoice(s));
-        $('use-row').style.display = copy ? 'none' : '';
+        $('use-row').style.display = copy || workingAlsa ? 'none' : '';
         document.querySelector('[data-action="where"]').style.display = copy ? 'none' : '';
         var showCopy = copy && on;
         $('vol-row').style.display = showCopy ? '' : 'none';
@@ -522,6 +522,7 @@
         focusOutput();
     }
     function confirmAlsaOff(after) {
+        if (state && alsaState(state) === 'working') { return; }
         confirm(T('Restore stock audio?'),
             p(esc(T('Turning off ALSA compatibility may restart LG\'s audio services and briefly interrupt sound.'))),
             function () {

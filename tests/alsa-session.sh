@@ -18,7 +18,7 @@ load_controller() {
 }
 
 # Exercise the production hook and route helpers without starting the app CLI.
-sed -n '/^hook_write() {/,/^hook_remove() {/p; /^alsa_recovery_copy() (/,/^)/p; /^alsa_save_sound_out() (/,/^)/p' \
+sed -n '/^hook_write() {/,/^hook_remove() {/p; /^alsa_recovery_copy() (/,/^)/p; /^alsa_save_sound_out() (/,/^)/p; /^alsa_status() (/,/^)/p' \
     "$HERE/usb-audio.sh" > "$TEST_ROOT/hook-helpers"
 # shellcheck source=/dev/null
 . "$TEST_ROOT/hook-helpers"
@@ -105,7 +105,12 @@ setup() {
                     case "$case_name" in
                         app-hook-replaced) printf 'S=%s\nexit 99\n' "$ALSA_SCRIPT" > "$HOOK" ;;
                         app-native-changed) : > "$R/native-live" ;;
-                        startup-fallback) if [ -f "$R/rebooted" ]; then printf 'external_arc\n' > "$R/route"; fi ;;
+                        startup-fallback|startup-later-choice)
+                            if [ -f "$R/rebooted" ]; then
+                                check test "$(alsa_status)" = working
+                                printf 'tv_speaker\n' > "$R/route"
+                            fi
+                            ;;
                         app-generation-changed) printf 'g33333333333333333333333333333333\n' > "$ALSA_RUNTIME/generation" ;;
                     esac
                 fi
@@ -148,6 +153,7 @@ setup() {
     }
     sound_get() { cat "$R/route"; }
     is_usb() { [ "$1" = usb_speaker ]; }
+    sound_set() { record "select $1"; printf '%s\n' "$1" > "$R/route"; }
     sound_handback() { record "handback $1"; printf '%s\n' "$1" > "$R/route"; }
     sp_live() {
         LIVE=''
@@ -179,7 +185,11 @@ setup() {
         if [ -f "$R/app-test" ]; then
             grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
         fi
-        if [ "$case_name" != startup-fallback ] || [ ! -f "$R/rebooted" ]; then printf 'usb_speaker\n' > "$R/route"; fi
+        case "$case_name:$(test ! -f "$R/rebooted" || say rebooted)" in
+            startup-fallback:rebooted) ;;
+            startup-later-choice:rebooted) printf 'external_optical\n' > "$R/route" ;;
+            *) printf 'usb_speaker\n' > "$R/route" ;;
+        esac
         case "$case_name" in
             endpoint-changes) printf '2\n' > "$R/endpoint" ;;
             unexpected-restart) printf '3\n' > "$R/invocation" ;;
@@ -773,7 +783,7 @@ for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable a
 done
 printf '%s ALSA lifecycle tests passed\n' "$passed"
 
-for situation in earc usb fallback absent different native ambiguous foreign-link foreign-owner failed-restart readiness; do
+for situation in earc usb fallback later-choice absent different native ambiguous foreign-link foreign-owner failed-restart readiness; do
     (
         case_name="startup-$situation"
         setup_app "$case_name"
@@ -781,7 +791,7 @@ for situation in earc usb fallback absent different native ambiguous foreign-lin
         printf 'external_arc\n' > "$R/route"
         check cmd_alsa_app startup
         case "$situation" in
-            usb|fallback|absent|readiness)
+            usb|fallback|later-choice|absent|readiness)
                 printf 'usb_speaker\n' > "$R/route"
                 check alsa_save_sound_out
                 check grep -Fxq 'A7P 1234:5678 usb_speaker' "$ALSA_STORE/startup"
@@ -798,6 +808,7 @@ for situation in earc usb fallback absent different native ambiguous foreign-lin
         : > "$R/trace"
         case "$situation" in
             absent) : > "$R/index" ;;
+            fallback|later-choice) printf 'external_arc\n' > "$R/route" ;;
             readiness) : > "$R/service-starting" ;;
             different) printf '5679\n' > "$R/sys/devices/trial/idProduct" ;;
             native) : > "$R/native-tuple" ;;
@@ -810,6 +821,8 @@ for situation in earc usb fallback absent different native ambiguous foreign-lin
             different|native|ambiguous|foreign-link|foreign-owner|failed-restart)
                 if cmd_alsa_app reconcile; then die "Unsafe startup accepted."; fi
                 if [ "$situation" = failed-restart ]; then
+                    (alsa_lock; check test "$(alsa_status)" = working)
+                    case "$(alsa_status)" in recovery-needed*) ;; *) die "Abandoned activation appeared to be running." ;; esac
                     check cmd_alsa_app reconcile
                     check expect_trace 'probe
 activation-restart'
@@ -844,7 +857,7 @@ activation-restart'
         check cmd_alsa_app reconcile
         case "$situation" in
             earc) route_trace='handback external_arc' ;;
-            fallback) route_trace='handback usb_speaker' ;;
+            fallback) route_trace='select usb_speaker' ;;
             *) route_trace='' ;;
         esac
         startup_trace="probe
@@ -861,6 +874,7 @@ watch-start"
         check test "$(cat "$PREV")" = external_arc
         case "$situation" in
             usb|fallback|readiness|absent) check test "$(sound_get)" = usb_speaker ;;
+            later-choice) check test "$(sound_get)" = external_optical ;;
             *) check test "$(sound_get)" = external_arc ;;
         esac
         if [ "$situation" = earc ]; then

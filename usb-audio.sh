@@ -540,11 +540,11 @@ tv_set_volume() {
     ok_answer "$_sa"
 }
 safe_vol() { _sv=$(sed -n 's/^safevol=//p' "$DATA/copy.conf" 2>/dev/null | awk 'NR == 1'); case "$_sv" in ''|*[!0-9]*) say 10 ;; *) [ "$_sv" -gt 100 ] && _sv=100; say "$_sv" ;; esac; }
-# volume_cap_now: the TV's volume, lowered to safevol if it's above it
+# volume_cap_now OUTPUT: lower the fallback volume only while it is selected
 volume_cap_now() {
     tv_volume
     _vs=$(safe_vol)
-    if [ -n "$TVVOL" ] && [ "$TVVOL" -gt "$_vs" ]; then
+    if [ -n "$TVVOL" ] && [ "$TVVOL" -gt "$_vs" ] && [ "$(sound_get)" = "$1" ]; then
         tv_set_volume "$_vs" && log_change volume-safe "$TVVOL -> $_vs"
     fi
     return 0
@@ -556,7 +556,7 @@ sound_handback() {
     [ -n "$_hm" ] || tv_mute true
     sound_set "$1"
     _hr=$?
-    volume_cap_now
+    if [ "$_hr" -eq 0 ]; then volume_cap_now "$1"; fi
     [ -n "$_hm" ] || tv_mute false
     return "$_hr"
 }
@@ -703,7 +703,8 @@ sp_profile_copy_mounted() {
 }
 alsa_status() (
     if ! alsa_recovery_pending; then say disabled
-    elif alsa_load; then alsa_app_status
+    elif alsa_load; then
+        if alsa_lock_busy; then say working; else alsa_app_status; fi
     else say "recovery-needed Run status from the compatible development checkout."
     fi
 )
@@ -845,7 +846,8 @@ sound_event() {
         while device && [ "$_sw" -lt "${UA_UNPLUG_WAIT:-3}" ]; do sleep 1; _sw=$((_sw + 1)); done
         if device; then write_file "$PREV" "$_sn"; return 0; fi
         # Unplugged: LG has already switched, at that output's own volume
-        volume_cap_now
+        [ "$(sound_get)" = "$_sn" ] || return 0
+        volume_cap_now "$_sn"
         _sp=$(cat "$PREV" 2>/dev/null)
         if [ -n "$_sp" ] && ! is_usb "$_sp" && [ "$_sp" != "$_sn" ] && [ "$(sound_get)" = "$_sn" ]; then
             if sound_handback "$_sp"; then log_change sound-restored "$_sn -> $_sp"
