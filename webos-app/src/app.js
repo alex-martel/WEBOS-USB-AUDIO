@@ -171,7 +171,7 @@
     function outputChoice(s) { return alsaPending(s) ? 'alsa' : (s.outputChoice || 'auto'); }
     function alsaLabel(s) {
         return {
-            disabled: T('Disabled'), armed: T('Armed'), stale: T('Stale'), 'recovery-needed': T('Recovery needed')
+            disabled: T('Disabled'), armed: T('Armed'), stale: T('Stale'), waiting: T('Waiting for USB'), 'recovery-needed': T('Recovery needed')
         }[alsaState(s)];
     }
 
@@ -185,7 +185,8 @@
         var choosingAlsa = s.outputChoice === 'alsa' && !on;
         if (pending && !armed) {
             dot = 'dot-warn'; headCls = 'part'; head = alsaLabel(s);
-            sub = T('Choose Restore stock audio to finish recovery.');
+            sub = alsaState(s) === 'waiting' ? T('Connect the approved USB device, then choose Resume ALSA compatibility.') :
+                T('Choose Restore stock audio to finish recovery.');
         } else if (s.state === 'on' && copy) {
             dot = 'dot-ok'; headCls = 'lit';
             head = T('Speakers + USB');
@@ -248,7 +249,7 @@
             f += row(T('USB device'), esc(T('none plugged in')), 'dim');
         }
         if (s.state !== 'unavailable') {
-            var starts = !pending && s.hook;
+            var starts = s.hook && (!pending || (s.alsaCompatibility || {}).startup);
             var at = s.state === 'lg' ? T('LG turns it on') : (starts ? T('Yes') : T('Off'));
             f += row(T('At every start'), esc(at), starts || s.state === 'lg' ? 'ok' : 'dim');
         }
@@ -293,6 +294,8 @@
         var on = s.state === 'on' || s.state === 'lg';
         var d = s.device || {};
         var pending = alsaPending(s), recover = pending && alsaState(s) !== 'armed';
+        var waiting = alsaState(s) === 'waiting';
+        $('alsa-startup-row').style.display = alsaState(s) === 'armed' && !(s.alsaCompatibility || {}).startup ? '' : 'none';
         $('main-label').textContent = recover ? T('Restore stock audio') : T('USB sound');
         $('tog-main').style.display = recover ? 'none' : '';
         $('tog-main').className = 'tog' + (on ? ' on' : '');
@@ -339,11 +342,13 @@
         $('feed-hint').textContent = cp.feedFound ? T('using hw:{f}, found with sound playing', { f: cp.feed }) :
             T('using hw:{f}, a guess.  Play something, then press OK', { f: cp.feed || '?' });
 
-        var useOk = on && !recover && d.present && !s.usbOutput;
+        $('use-label').textContent = waiting ? T('Resume ALSA compatibility') : T('Use the USB device now');
+        var useOk = d.present && (waiting || (on && !recover && !s.usbOutput));
         $('use-row').className = 'btn' + (useOk ? '' : ' disabled');
-        $('use-hint').textContent = recover ? T('restore stock audio first') : (!on ? T('turn USB sound on first') :
+        $('use-hint').textContent = waiting ? (d.present ? '' : T('connect the approved USB device')) :
+            (recover ? T('restore stock audio first') : (!on ? T('turn USB sound on first') :
             (!d.present ? T('plug in a USB headset, speaker or DAC') :
-                (s.usbOutput ? T('the sound already goes to {name}', { name: d.name }) : T('switch Sound Out to {name}', { name: d.name }))));
+                (s.usbOutput ? T('the sound already goes to {name}', { name: d.name }) : T('switch Sound Out to {name}', { name: d.name })))));
         $('test-hint').textContent = T('a 3 second tone through {out}', { out: outName(s.soundOutput) });
         fitRows();
         if (upd) { updateHint(); }
@@ -709,11 +714,22 @@
         },
         use: function () {
             var s = state || {}, d = s.device || {};
+            if (alsaState(s) === 'waiting') {
+                confirm(T('Resume ALSA compatibility?'),
+                    p(esc(T('With the approved USB device connected, the app can restart LG\'s audio services to resume compatibility.'))),
+                    function () { act(T('Resume ALSA compatibility'), 'alsa-resume --accept-audio-restarts'); });
+                return;
+            }
             if (alsaPending(s) && alsaState(s) !== 'armed') { confirmAlsaOff(); return; }
             if (!(s.state === 'on' || s.state === 'lg')) { message(T('USB sound is off'), p(esc(T('Turn USB sound on first.')))); return; }
             if (!d.present) { message(T('No USB device'), p(esc(T('Plug in a USB headset, speaker or DAC.  The TV usually switches to it by itself.')))); return; }
             if (s.usbOutput) { message(T('Already on the USB device'), p(esc(T('The sound already goes to {name}.', { name: d.name })))); return; }
             act(T('Switching to {name}', { name: d.name }), 'use');
+        },
+        alsaStartup: function () {
+            confirm(T('Resume ALSA compatibility at startup?'),
+                p(esc(T('On future starts, the app may restart LG\'s audio services once for this USB device.  Sound may stop briefly.  Turning compatibility off clears this permission.'))),
+                function () { act(T('Saving'), 'alsa-startup --accept-audio-restarts'); });
         },
         where: function () {
             message(T('Where to find it'),

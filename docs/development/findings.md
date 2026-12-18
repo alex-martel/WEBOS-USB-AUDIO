@@ -119,6 +119,7 @@ The owner confirmed that `/tmp` is a writable root-owned tmpfs with mode 1777.  
 
 ## Startup evidence
 
+- The first candidate uses the production idle, ownership, link and gate predicates in the startup lifecycle fixtures.  The TV's service and profile operations are simulated.  Coverage includes a saved USB route, eARC, LG falling back during the restart, an absent dongle followed by explicit resume, a different device, a native-compatible device, ambiguous endpoints, a foreign shared owner or link, and an uncertain restart.  The C3 reboot trial remains open.
 - The owner observed that the synthetic USB add event during manual activation selects USB on the C3.  Natural reconnects work in an already armed invocation.  Whether starting with the dongle present and enabling the native switch without that event preserves eARC and lets LG restore USB is still a C3 hardware question.
 - In throwaway Podman with the stock libasound 1.2.14 master configuration, a process first loaded ALSA with `~/.asoundrc` absent or pointing to a missing target.  After publishing the target, `snd_config_update()` returned zero and a marker in the user file remained absent in both cases.  After freeing and loading its configuration again, the process saw the marker.  This models the startup link and ALSA cache, with no hardware PCM or LG service involved.  It gives a reason to keep the checked restart for boot conversion with the current volatile override.  The existing PCM-open gate tests cover a separate case where the main override is already loaded.
 

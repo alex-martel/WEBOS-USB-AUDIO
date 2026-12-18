@@ -159,7 +159,7 @@ CFG=luna://com.webos.service.config
 SPROF=luna://com.webos.service.systemprofile
 SP_DIR="$R/var/webos-profile"
 SP_RAM="$RUN/webos-profile"
-SP_SRC=usb-audio-profile
+SP_SRC='usb-audio-profile'
 SP_FILE=override/usb-audio_profile.json
 SP_VALUE='{"audioRenderer":{"enableUsbSoundOutput":true}}'
 MOUNTS="$R/proc/mounts"
@@ -707,6 +707,14 @@ alsa_status() (
     else say "recovery-needed Run status from the compatible development checkout."
     fi
 )
+alsa_save_sound_out() (
+    alsa_load || return 0
+    umask 077
+    alsa_lock
+    alsa_app_read && [ "$app_phase" = ready ] && [ "$(alsa_boot_id)" = "$app_boot" ] && alsa_startup_read || return 0
+    _out=$(sound_get)
+    if [ -n "$_out" ] && [ "$_out" != "$startup_route" ]; then alsa_startup_write "$_out"; fi
+)
 owner_add() {
     has_line "$(owners)" "$1" && return 0
     secure_data
@@ -893,7 +901,10 @@ cmd_watch() {
             _wn=$(printf '%s' "$_wline" | sed -n 's/.*"soundOutput"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
             [ -n "$_wn" ] || continue
             # The first answer is where it is now, not a change
-            [ -n "$_wl" ] && sound_event "$_wl" "$_wn"
+            if [ -n "$_wl" ] && [ "$_wl" != "$_wn" ]; then
+                sound_event "$_wl" "$_wn"
+                if [ -f "$ALSA_STORE/startup" ]; then alsa_save_sound_out; fi
+            fi
             _wl=$_wn
         done < "$RUN/watch.fifo"
         # Followed for a while before it dropped: start the count again
@@ -1964,6 +1975,7 @@ cmd_use() {
     is_usb "$_cur" && { say "The sound already goes to $DEV_NAME."; return 0; }
     note_prev
     sound_set usb_speaker || die "webOS didn't switch to the USB device."
+    if [ -f "$ALSA_STORE/startup" ]; then alsa_save_sound_out; fi
     log_change sound-usb "$_cur"
     say "The sound now goes to $DEV_NAME."
 }
@@ -2164,7 +2176,8 @@ status_json() {
     printf '"lastApply":{"time":%s,"result":%s},' "$(jn "${_lr%% *}")" "$(js "${_lr#* }")"
     _alsa=$(alsa_status)
     case "$_alsa" in *' '*) _alsa_detail=${_alsa#* } ;; *) _alsa_detail='' ;; esac
-    printf '"alsaCompatibility":{"state":%s,"detail":%s},' "$(js "${_alsa%% *}")" "$(js "$_alsa_detail")"
+    printf '"alsaCompatibility":{"state":%s,"detail":%s,"startup":%s},' "$(js "${_alsa%% *}")" "$(js "$_alsa_detail")" \
+        "$(jb "$( [ -f "$ALSA_STORE/startup" ] && echo 1)")"
     printf '"mode":%s,"webos":%s,"firmware":%s}\n' "$(js "$MODE")" "$(js "$(webos)")" "$(js "$(firmware)")"
 }
 
@@ -2270,6 +2283,15 @@ if [ "${1:-}:${2:-}" = on:--alsa ]; then
     cmd_alsa_app on "$@"
     exit $?
 fi
+case "${1:-}" in
+    alsa-startup|alsa-resume)
+        [ "$#" = 2 ] && [ "$2" = --accept-audio-restarts ] ||
+            die "Usage: sh usb-audio.sh $1 --accept-audio-restarts"
+        alsa_load || die "This copy does not carry the ALSA compatibility scripts."
+        cmd_alsa_app "${1#alsa-}"
+        exit $?
+        ;;
+esac
 if [ "${1:-}:${2:-}" = off:--accept-audio-restarts ]; then
     [ "$#" = 2 ] || die "Usage: sh usb-audio.sh off --accept-audio-restarts"
     alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."

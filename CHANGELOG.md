@@ -15,6 +15,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - Packaged the explicit ALSA commands and added an independent Off recovery copy.  The app updater requires ALSA compatibility to be off before installing an update.
 - The app's Output chooser offers Automatic, Native LG, experimental ALSA compatibility, and Speakers + USB.  ALSA activation and restoration ask before restarting audio, and recovery stays available when USB sound is off.
 - A stale or incomplete ALSA session shows **Restore stock audio** in place of the USB sound toggle.
+- Added opt-in ALSA compatibility startup resume.  When the approved USB device is absent, conversion waits for explicit resume.
 
 ## [1.3.0] - 2026-12-15
 

@@ -332,7 +332,9 @@ Turned on over SSH, it's listed as turned on by **SSH**, and only `off` over SSH
 
 On the C3, the experimental backend played directly to a USB headset that needs format conversion and recovered playback across natural reconnects.  The app's **Output** chooser offers **Automatic**, **Native LG**, **Native LG with ALSA compatibility**, and **Speakers + USB**.  To try compatibility, choose it with USB sound off, then turn USB sound on and review the restart prompt.  Already-compatible devices use ordinary Native LG.  When conversion is needed, the app asks for consent before restarting LG's audio services.
 
-Use **USB sound** to turn off armed compatibility.  When compatibility is stale or needs recovery, the row changes to **Restore stock audio** until recovery succeeds.  Restore before changing to another output or installing an app update.  If an external uninstall or update removes the app, Off is still available from the recovery copy.  The owner validated packaged activation, playback, reconnect and Off on the C3.  Automatic boot authorization is a separate milestone.  See the [C3 results, validation procedure and recovery commands](alsa/README.md).
+Use **USB sound** to turn off armed compatibility.  When compatibility is stale or needs recovery, the row changes to **Restore stock audio** until recovery succeeds.  Restore before changing to another output or installing an app update.  If an external uninstall or update removes the app, Off is still available from the recovery copy.
+
+While compatibility is armed, **More → Resume ALSA compatibility at startup** grants separate restart permission.  Startup checks the approved USB device and leaves Sound Out to LG.  If the device is absent, connect it and choose **Resume ALSA compatibility**.  The owner validated packaged manual activation, playback, reconnect and Off on the C3.  Startup resume still needs hardware validation.  See the [C3 results, validation procedure and recovery commands](alsa/README.md).
 
 ## FAQ
 

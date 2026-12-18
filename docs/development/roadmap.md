@@ -30,4 +30,4 @@ The implementation uses the first option, keeping the gate available for the aut
 
 The packaged app has passed the owner's explicit activation, reconnect and Off trial.  Native bypass on hardware, other devices and firmware, capture, update, uninstall and boot authorization remain open.  PCM device 0 is the reviewed LG target.
 
-Review the [startup proposal](lifecycle.md#startup-design-proposal) and [owner-run validation plan](lifecycle.md#owner-run-startup-validation) before implementing automatic resume.  First test a single consented attempt with LG routing and no synthetic USB add event.  Verify eARC preservation, USB recovery, non-USB fallback when absent, and explicit resume after late insertion.
+The first candidate implements the [startup proposal](lifecycle.md#startup-design-proposal).  After independent review, follow the [owner-run validation plan](lifecycle.md#owner-run-startup-validation).  First test one consented attempt with LG routing and no synthetic USB add event.  Verify eARC preservation, USB recovery, non-USB fallback when absent, and explicit resume after late insertion.

@@ -21,6 +21,15 @@
     var NAMES = { en: 'English', ru: 'Русский', es: 'Español' };
 
     var es = {
+        'Waiting for USB': 'Esperando el dispositivo USB',
+        'Connect the approved USB device, then choose Resume ALSA compatibility.': 'Conecta el dispositivo USB autorizado y elige Reanudar la compatibilidad ALSA.',
+        'Resume ALSA compatibility at startup': 'Reanudar la compatibilidad ALSA al iniciar',
+        'Resume ALSA compatibility at startup?': '¿Reanudar la compatibilidad ALSA al iniciar?',
+        'Resume ALSA compatibility': 'Reanudar la compatibilidad ALSA',
+        'Resume ALSA compatibility?': '¿Reanudar la compatibilidad ALSA?',
+        'connect the approved USB device': 'conecta el dispositivo USB autorizado',
+        'With the approved USB device connected, the app can restart LG\'s audio services to resume compatibility.': 'Con el dispositivo USB autorizado conectado, la aplicación puede reiniciar los servicios de audio de LG para reanudar la compatibilidad.',
+        'On future starts, the app may restart LG\'s audio services once for this USB device.  Sound may stop briefly.  Turning compatibility off clears this permission.': 'En cada inicio, la aplicación puede reiniciar una vez los servicios de audio de LG para este dispositivo USB.  El sonido podría interrumpirse brevemente.  Desactivar la compatibilidad revoca este permiso.',
         'Restoring stock audio': 'Restaurando el audio original',
         'Stock audio restored': 'Audio original restaurado',
         'Automatic': 'Automático',
@@ -356,6 +365,15 @@
     };
 
     var ru = {
+        'Waiting for USB': 'Ожидание USB-устройства',
+        'Connect the approved USB device, then choose Resume ALSA compatibility.': 'Подключите разрешённое USB-устройство и выберите «Возобновить совместимость ALSA».',
+        'Resume ALSA compatibility at startup': 'Возобновлять совместимость ALSA при запуске',
+        'Resume ALSA compatibility at startup?': 'Возобновлять совместимость ALSA при запуске?',
+        'Resume ALSA compatibility': 'Возобновить совместимость ALSA',
+        'Resume ALSA compatibility?': 'Возобновить совместимость ALSA?',
+        'connect the approved USB device': 'подключите разрешённое USB-устройство',
+        'With the approved USB device connected, the app can restart LG\'s audio services to resume compatibility.': 'Когда разрешённое USB-устройство подключено, приложение может перезапустить службы звука LG для возобновления совместимости.',
+        'On future starts, the app may restart LG\'s audio services once for this USB device.  Sound may stop briefly.  Turning compatibility off clears this permission.': 'При следующих запусках приложение может один раз перезапустить службы звука LG для этого USB-устройства.  Звук может ненадолго пропасть.  Отключение совместимости отзывает разрешение.',
         'Restoring stock audio': 'Восстановление штатного звука',
         'Stock audio restored': 'Штатный звук восстановлен',
         'Automatic': 'Автоматически',
@@ -856,6 +874,21 @@
 
     // The ALSA shell reports the same errors to the app and over SSH.
     [
+        [/^ALSA compatibility is not waiting for the USB device\.$/, 'La compatibilidad ALSA no está esperando el dispositivo USB.', 'Совместимость ALSA сейчас не ожидает USB-устройство.'],
+        [/^ALSA compatibility is waiting for the approved USB device\.$/, 'La compatibilidad ALSA está esperando el dispositivo USB autorizado.', 'Совместимость ALSA ожидает разрешённое USB-устройство.'],
+        [/^ALSA compatibility needs explicit Off on this boot\.$/, 'Desactiva la compatibilidad ALSA manualmente en este inicio.', 'В этом сеансе загрузки отключите совместимость ALSA вручную.'],
+        [/^ALSA startup consent saved\.$/, 'Se guardó el permiso para reanudar ALSA al iniciar.', 'Разрешение на запуск ALSA сохранено.'],
+        [/^ALSA startup ownership or consent could not be verified\.$/, 'No se pudo comprobar el propietario o el permiso de inicio de ALSA.', 'Не удалось подтвердить владельца или разрешение на запуск ALSA.'],
+        [/^ALSA startup requires an inactive native switch and clean runtime\.$/, 'El inicio de ALSA requiere la salida nativa desactivada y un entorno temporal limpio.', 'Для запуска ALSA штатный USB-выход должен быть выключен, а временное состояние очищено.'],
+        [/^Connect the verified USB device before granting startup consent\.$/, 'Conecta el dispositivo USB verificado antes de conceder permiso de inicio.', 'Подключите проверенное USB-устройство перед выдачей разрешения на запуск.'],
+        [/^Could not save ALSA startup consent\.$/, 'No se pudo guardar el permiso de inicio de ALSA.', 'Не удалось сохранить разрешение на запуск ALSA.'],
+        [/^Invalid ALSA ownership record\.$/, 'El registro de propiedad de ALSA no es válido.', 'Запись о владельце ALSA недействительна.'],
+        [/^Start a new verified ALSA session before granting startup consent\.$/, 'Inicia otra sesión ALSA verificada antes de conceder permiso de inicio.', 'Перед выдачей разрешения запустите новый проверенный сеанс ALSA.'],
+        [/^The app that enabled ALSA compatibility is unavailable\.$/, 'La aplicación que activó la compatibilidad ALSA no está disponible.', 'Приложение, включившее совместимость ALSA, недоступно.'],
+        [/^The connected USB device does not match startup consent\.$/, 'El dispositivo USB conectado no coincide con el autorizado para el inicio.', 'Подключённое USB-устройство отличается от разрешённого для запуска.'],
+        [/^The startup USB endpoint changed\.$/, 'El dispositivo USB cambió durante el inicio.', 'USB-устройство изменилось при запуске.'],
+        [/^This device already supports Native LG without an audio restart\.$/, 'Este dispositivo ya es compatible con la salida nativa de LG sin reiniciar el audio.', 'Это устройство уже поддерживает штатный вывод LG без перезапуска звука.'],
+        [/^systemprofile did not answer\.  Run explicit Off after startup\.$/, 'systemprofile no respondió.  Desactiva la compatibilidad manualmente después del inicio.', 'systemprofile не ответил.  Отключите совместимость вручную после загрузки.'],
         [/^Saved: Automatic\.$/, 'Guardado: Automático.', 'Сохранено: автоматический режим.'],
         [/^Saved: Native LG with ALSA compatibility\.$/, 'Guardado: salida nativa de LG con compatibilidad ALSA.', 'Сохранено: штатный вывод LG с совместимостью ALSA.'],
         [/^Turn USB sound off before choosing ALSA compatibility\.$/, 'Desactiva el sonido USB antes de elegir la compatibilidad ALSA.', 'Выключите USB-звук перед выбором совместимости ALSA.'],

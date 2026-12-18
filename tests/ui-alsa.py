@@ -16,7 +16,7 @@ window.UA_DEMO = function (args, cb) {
         cb(true, JSON.stringify({
             version: '1.3.0', state: f.power, lgSupported: true, copy: { supported: true },
             output: f.output || 'lg', outputChoice: f.choice, hook: f.alsa !== 'disabled',
-            alsaCompatibility: { state: f.alsa }, soundOutput: 'external_arc',
+            alsaCompatibility: { state: f.alsa, startup: !!f.startup }, soundOutput: 'external_arc',
             device: { present: f.connected !== false, name: 'Playback device',
                 sixteenBit: !!f.bypass, formats: f.bypass ? 'S16_LE' : 'S24_3LE' }
         }));
@@ -35,6 +35,8 @@ window.UA_DEMO = function (args, cb) {
         f.power = 'on';
         f.alsa = f.bypass ? 'disabled' : 'armed';
     }
+    if (args === 'alsa-startup --accept-audio-restarts') { f.startup = true; }
+    if (args === 'alsa-resume --accept-audio-restarts') { f.alsa = 'armed'; f.power = 'on'; }
     if (args === 'off --accept-audio-restarts' && f.failRestore) { cb(false, '', 'Restart uncertain'); return; }
     if (args.indexOf('off') === 0) {
         f.power = 'off';
@@ -172,7 +174,29 @@ with sync_playwright() as playwright:
         page.keyboard.press("Enter")
         commands(page, "output " + choice, "on")
         page.close()
+    page = open_app(browser, power="on", alsa="armed")
+    page.locator('.tab[data-tab="more"]').click()
+    page.locator("#alsa-startup-row").click()
+    title(page, "Resume ALSA compatibility at startup?")
+    page.keyboard.press("Escape")
+    commands(page)
+    page.locator("#alsa-startup-row").click()
+    page.keyboard.press("Enter")
+    commands(page, "alsa-startup --accept-audio-restarts")
+    expect(page.locator("#alsa-startup-row")).to_be_hidden()
+    page.close()
+
+    page = open_app(browser, power="off", alsa="waiting", startup=True)
+    expect(page.locator("#headline")).to_have_text("Waiting for USB")
+    expect(page.locator("#main-label")).to_have_text("Restore stock audio")
+    expect(page.locator("#use-label")).to_have_text("Resume ALSA compatibility")
+    page.locator("#use-row").click()
+    title(page, "Resume ALSA compatibility?")
+    page.keyboard.press("Enter")
+    commands(page, "alsa-resume --accept-audio-restarts")
+    expect(page.locator("#facts")).to_contain_text("Armed")
+    page.close()
     browser.close()
 
 assert not errors, errors
-print("9 packaged UI scenarios passed")
+print("11 packaged UI scenarios passed")
