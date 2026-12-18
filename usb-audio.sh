@@ -158,6 +158,7 @@ SP_SRC=usb-audio-profile
 SP_FILE=override/usb-audio_profile.json
 SP_VALUE='{"audioRenderer":{"enableUsbSoundOutput":true}}'
 MOUNTS="$R/proc/mounts"
+MOUNTINFO="$R/proc/self/mountinfo"
 MOUNT="${UA_MOUNT:-mount}"
 UMOUNT="${UA_UMOUNT:-umount}"
 SET=luna://com.webos.service.settings
@@ -263,24 +264,49 @@ sp_rescan() {
     ok_answer "$(printf '%s' "$_rescan" | tr -d ' \t\r\n')"
 }
 
-# Recognize only the transaction's tmpfs and bind, with no stacked or child
-# mounts at either path. The caller supplies the source recorded by its nonce.
+# The nonce names the tmpfs. A propagated bind must also refer to the
+# same filesystem root and shared peer group at a profile mountpoint.
 sp_mount_layout() {
     [ ! -L "$RUN" ] && [ ! -L "$SP_RAM" ] && [ ! -L "$SP_DIR" ] || return 1
-    awk -v s="$1" -v r="$SP_RAM" -v d="$SP_DIR" '
-        $1 == s || $2 == r || $2 == d || index($2, r "/") == 1 || index($2, d "/") == 1 {
-            if ($1 != s || $3 != "tmpfs") unknown=1
-            else if ($2 == r) ram++
-            else if ($2 == d) bind++
-            else unknown=1
+    awk -v source="$1" -v ram="$SP_RAM" -v bind="$SP_DIR" \
+        -v suffix="${SP_DIR#"$R"}" -v paths="${2:-}" '
+        {
+            path=$5
+            mounts[path]++
+            children[$2]++
+            group=""
+            for (i=7; i<=NF && $i!="-"; i++) {
+                if ($i ~ /^shared:[1-9][0-9]*$/) group=$i
+            }
+            if (i+3 != NF) { bad=1; next }
+            if ($(i+2) != source) {
+                if (path == ram || path == bind || index(path, ram "/") == 1 ||
+                    index(path, bind "/") == 1) bad=1
+                next
+            }
+            if ($(i+1) != "tmpfs" || $4 != "/" || $3 !~ /^[0-9]+:[0-9]+$/ ||
+                path !~ /^\// || index(path, "\\")) bad=1
+            if (path != ram && path != bind) {
+                if (substr(path, length(path)-length(suffix)+1) != suffix || !group) bad=1
+            }
+            if (n++ && (device != $3 || peer != group)) bad=1
+            device=$3
+            peer=group
+            owned[path]=$1
         }
         END {
-            if (unknown || ram > 1 || bind > 1) exit 1
-            if (bind && ram) print "bound"
-            else if (bind) print "bind"
-            else if (ram) print "ram"
+            for (path in owned) {
+                if (mounts[path] != 1 || children[owned[path]]) bad=1
+            }
+            if (!NR || bad) exit 1
+            if (paths == "paths") {
+                for (path in owned) print length(path), path
+            } else if ((bind in owned) && (ram in owned)) print "bound"
+            else if (bind in owned) print "bind"
+            else if (ram in owned) print "ram"
+            else if (n) print "aliases"
             else print "clear"
-        }' "$MOUNTS"
+        }' "$MOUNTINFO"
 }
 # sp_wait WANT: systemprofile answers on (1) or off (empty), within 5 seconds
 sp_wait() {
@@ -296,21 +322,21 @@ sp_wait() {
 # in the apps' sandboxes, and systemprofile keeps the folder open (lazy)
 sp_unmount() {
     if [ "$#" -gt 0 ]; then
-        _layout=$(sp_mount_layout "$1") || return 1
-        case "$_layout" in
-            bound|bind)
-                "$UMOUNT" -l "$SP_DIR" || return 1
-                _layout=$(sp_mount_layout "$1") || return 1 ;;
-        esac
-        case "$_layout" in
-            ram)
-                "$UMOUNT" -l "$SP_RAM" || return 1
-                rmdir "$SP_RAM" 2>/dev/null || : ;;
-            clear) ;;
-            *) return 1 ;;
-        esac
-        [ "$(sp_mount_layout "$1")" = clear ]
-        return
+        _mounts=$(sp_mount_layout "$1" paths) || return 1
+        [ -n "$_mounts" ] || return 0
+        _ordered=$(printf '%s\n' "$_mounts" | sort -rn)
+        while read -r _length _m; do
+            # Detaching one shared mount may already have removed its peers.
+            _mounts=$(sp_mount_layout "$1" paths) || return 1
+            if printf '%s\n' "$_mounts" | grep -Fxq "$_length $_m"; then
+                "$UMOUNT" -l "$_m" || return 1
+            fi
+        done <<EOF_MOUNTS
+$_ordered
+EOF_MOUNTS
+        [ "$(sp_mount_layout "$1")" = clear ] || return 1
+        rmdir "$SP_RAM" 2>/dev/null || :
+        return 0
     fi
     awk -v s="$SP_SRC" '$1 == s { print length($2), $2 }' "$MOUNTS" 2>/dev/null | sort -rn | cut -d ' ' -f 2- |
         while read -r _m; do "$UMOUNT" -l "$_m" 2>/dev/null; done

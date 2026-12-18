@@ -30,7 +30,7 @@ setup() {
     export UA_ARECORD="$HERE/fakebin/arecord" UA_APLAY="$HERE/fakebin/aplay" UA_ALSALOOP="$HERE/fakebin/alsaloop" UA_AMIXER="$HERE/fakebin/amixer"
     export UA_NOCOPY=1 UA_COPY_RETRY=0
     unset UA_COPY_ONCE FAKE_ALSALOOP_FAIL FAKE_ARECORD_FAIL FAKE_COPY_SECS FAKE_UNDERRUNS UA_UACOPY FAKE_UACOPY_EXIT
-    unset FAKE_MOUNT_FAIL FAKE_SP_NONE FAKE_RESCAN_IGNORED FAKE_RESCAN_FAIL
+    unset FAKE_MOUNT_FAIL FAKE_SP_NONE FAKE_RESCAN_IGNORED FAKE_RESCAN_FAIL FAKE_PROFILE_DETACH_PEERS
     unset FAKE_SUB_HOLD UA_WATCH_TRIES UA_WATCH_RETRY
     unset FAKE_CONFIGD_DOWN FAKE_SET_FAIL FAKE_SOUND_FAIL FAKE_MOD_FAIL FAKE_INSTALL_FAIL FAKE_SIG FAKE_IPK_URL FAKE_IPK_V FAKE_CL_SIG
     unset UA_RELEASE_BASE UA_API_BASE UA_RELEASE_PUBKEY
@@ -824,6 +824,8 @@ setup26() {
     echo false > "$UA_ROOT/.sp-stock"
     echo false > "$UA_ROOT/.sp-state"
     : > "$UA_ROOT/proc/mounts"
+    mkdir -p "$UA_ROOT/proc/self"
+    printf '1 0 0:1 / / rw - rootfs rootfs rw\n' > "$UA_ROOT/proc/self/mountinfo"
     cp -a "$UA_ROOT/var/webos-profile" "$T/sp.orig"
     printf '{"webos_release":"11.2.0","webos_manufacturing_version":"43.21.94"}\n' > "$UA_ROOT/var/run/nyx/os_info.json"
 }
@@ -1866,10 +1868,109 @@ test_alsa_profile_foreign_mount() {
     alsa_profile_fixture
     alsa_profile_mount bound
     printf 'foreign-profile %s tmpfs rw 0 0\n' "$profile_dst" >> "$UA_ROOT/proc/mounts"
+    printf '100 1 0:78 / %s rw - tmpfs foreign-profile rw\n' "$profile_dst" >> "$UA_ROOT/proc/self/mountinfo"
     cp "$UA_ROOT/proc/mounts" "$T/profile.mounts"
     run off --accept-audio-restarts
     check "unknown stacked mount prevents cleanup" has 'Unexpected systemprofile mounts'
     check "mounts untouched" cmp -s "$T/profile.mounts" "$UA_ROOT/proc/mounts"
+    check "no profile rescan" not_called debug/rescan
+    check "keeps recovery record" test -f "$profile_record"
+}
+
+run_profile_helper() {
+    sed '/^# -* main$/,$d' "$ROOT/usb-audio.sh" > "$T/profile-helpers"
+    cat >> "$T/profile-helpers" <<'EOF'
+# Use the real Off transaction and filesystem checks. Only the reviewed
+# firmware digest and the TV service/restart boundary are simulated here.
+recover_profile() {
+    mode
+    alsa_load || return 1
+    alsa_c3_digest() { alsa_digest=$(sha256sum "$alsa_stock" | awk '{print $1}'); }
+    alsa_scope() { return 0; }
+    alsa_quiet() { return 0; }
+    alsa_running() {
+        if [ -f "$R/.audio-restarted" ]; then say "102 after 123 boot pair-after"
+        else say "101 before 100 boot pair-before"; fi
+    }
+    alsa_ctl() {
+        [ "$1:$2" = restart:audiooutputd.service ] || return 1
+        [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] &&
+            [ "$(sp_mount_layout "$SP_SRC-$app_nonce")" = clear ] &&
+            grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf" || return 1
+        : > "$R/.audio-restarted"
+    }
+    cmd_alsa_app off
+}
+EOF
+    # shellcheck disable=SC2016 # The child shell uses the positional arguments.
+    OUT=$($SH -c '. "$1"; shift; "$@"' "$ROOT/usb-audio.sh" "$T/profile-helpers" "$@" 2>&1)
+    RC=$?
+}
+
+test_alsa_profile_propagated_activation() {
+    alsa_profile_fixture
+    cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
+    run_profile_helper sp_on "usb-audio-profile-$profile_nonce"
+    check "activation accepts propagated profile binds" is "$RC" 0
+    check "all 20 mounts are present" is "$(grep -c "usb-audio-profile-$profile_nonce" "$UA_ROOT/proc/self/mountinfo")" 20
+    check "rescan enables native USB" sp_on_now
+    check "stock profile files unchanged" sp_untouched
+}
+
+test_alsa_profile_recover_propagated() {
+    alsa_profile_fixture
+    cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
+    alsa_profile_mount bound
+    printf 'external_arc\n' > "$UA_ROOT/.sound"
+    _session="$UA_ROOT/tmp/ua-alsa/session"
+    mkdir -p "$_session" "$UA_ROOT/home/root" "$UA_ROOT/usr/share/alsa"
+    chmod 700 "$UA_ROOT/tmp/ua-alsa" "$_session"
+    printf '# stock fixture\n' > "$UA_ROOT/usr/share/alsa/alsa.conf"
+    _override="$_session/override.$profile_nonce.conf"
+    sh "$ROOT/alsa/compat.sh" config A7P "$_session/gate.conf" > "$_override"
+    sh "$ROOT/alsa/compat.sh" disarm > "$_session/gate.conf"
+    chmod 600 "$_override" "$_session/gate.conf"
+    ln -s "$_override" "$UA_ROOT/home/root/.asoundrc"
+    export FAKE_PROFILE_DETACH_PEERS=1
+    run_profile_helper recover_profile
+    check "same-boot Off recovers the retained session" is "$RC" 0
+    check "the checked restart happens after teardown" test -f "$UA_ROOT/.audio-restarted"
+    check "all propagated mounts gone" no_mounts
+    check "owned ALSA configuration removed" test ! -L "$UA_ROOT/home/root/.asoundrc"
+    check "recovery state removed" test ! -e "$profile_record"
+    check "runtime session removed" test ! -e "$_session"
+    check "stock audioRenderer verified" sp_off_now
+    check "Sound Out remains eARC" is "$(sound)" external_arc
+}
+
+test_alsa_profile_residual_aliases() {
+    alsa_profile_fixture
+    cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
+    alsa_profile_mount bound
+    "$UA_UMOUNT" -l "$profile_dst"
+    "$UA_UMOUNT" -l "$profile_ram"
+    run off --accept-audio-restarts
+    check "Off clears residual aliases without either primary mount" no_mounts
+    check "Off reaches the checked restart" has 'restart scope could not be verified'
+    check "retains recovery metadata until restart is verified" test -f "$profile_record"
+}
+
+test_alsa_profile_alias_conflicts() {
+    alsa_profile_fixture
+    cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
+    alsa_profile_mount bound
+    _mountinfo="$UA_ROOT/proc/self/mountinfo"
+    cp "$_mountinfo" "$T/profile.good"
+    # shellcheck disable=SC2016 # These expressions are passed to awk.
+    for _edit in 'sub("0:58", "0:59")' 'sub("shared:46", "shared:47")' \
+        'sub("/var/webos-profile", "/other")' 'sub(" / ", " /override ")' \
+        'print; $1=100; $(NF-1)="foreign"' 'print; $2=$1; $1=100; $5=$5 "/child"; $(NF-1)="foreign"'; do
+        awk "END {$_edit; print} NR > 1 {print prev} {prev=\$0}" "$T/profile.good" > "$_mountinfo"
+        cp "$_mountinfo" "$T/profile.conflict"
+        run off --accept-audio-restarts
+        check "unverified alias refused ($_edit)" has 'Unexpected systemprofile mounts'
+        check "mount table unchanged ($_edit)" cmp -s "$T/profile.conflict" "$_mountinfo"
+    done
     check "no profile rescan" not_called debug/rescan
     check "keeps recovery record" test -f "$profile_record"
 }
@@ -1909,7 +2010,9 @@ t alsa_ambiguous_playback test_alsa_ambiguous_playback
 t usb_playback_with_capture_only test_usb_playback_with_capture_only
 t alsa_armed_report test_alsa_armed_report
 for c in alsa_profile_activation_conflict alsa_profile_ram_only alsa_profile_before_rescan \
-    alsa_profile_rescan_failure alsa_profile_flag_still_enabled alsa_profile_foreign_mount alsa_profile_other_owner; do
+    alsa_profile_rescan_failure alsa_profile_flag_still_enabled alsa_profile_foreign_mount alsa_profile_other_owner \
+    alsa_profile_propagated_activation alsa_profile_recover_propagated alsa_profile_residual_aliases \
+    alsa_profile_alias_conflicts; do
     t "$c" "test_$c"
 done
 

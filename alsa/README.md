@@ -23,6 +23,8 @@ Off and explicit recovery use the same command.  Off disarms new PCM opens, uses
 
 If playback is silent, select a working Sound Out in the LG menu and review `status`.  For incomplete or uncertain restarts, review both service jobs and invocation IDs, current Sound Out, the native switch and the recorded link.  Recovery can disarm and clean up owned state, but it will never retry an uncertain restart in the same boot.  If the reviewer and owner choose a normal reboot after examining the state, run the same Off command afterward.  A changed boot ID allows cleanup of an owned dangling link without restarting fresh services.  Keep unknown user files and conflicting runtime files for review.  Do not use a legacy checkout or an installed app to manage the compatibility trial.
 
+For the interrupted C3 activation at `c31b8f1`, the next owner-run step after review is `sh usb-audio.sh off --accept-audio-restarts` from a fresh checkout containing the propagation fix.  The durable record already identifies the retained mounts and ALSA link.  Leave it and the runtime files in place until Off can reconcile them.  In the same boot, Off includes the checked restoration restart.  Confirm successful Off, the stock disabled flag, working eARC, and removal of the tagged mounts, owned link and recovery record before trying another activation.
+
 ### C3 validation sequence
 
 1. Record the tested commit, firmware and ALSA version.  With a native-compatible device, verify explicit selection uses Native LG and leaves invocation IDs and the root ALSA configuration untouched.  Turn it off using ordinary Off.
