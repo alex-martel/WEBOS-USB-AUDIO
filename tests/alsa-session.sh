@@ -101,7 +101,9 @@ setup() {
         if [ "$pid" = 1 ]; then pid=101; fi
         printf '%s %032d %s %032d\n' "$pid" "$i" "$(alsa_boot_generation || say none)" "$(cat "$R/pair-invocation")"
     }
-    alsa_activation_runtime() { [ ! -f "$R/ineligible-runtime" ]; }
+    alsa_activation_runtime() {
+        [ ! -f "$R/ineligible-runtime" ] && alsa_config_clear '' "${2:-}"
+    }
     alsa_ctl() {
         case "$1" in
             restart)
@@ -297,8 +299,9 @@ printf 'ok   c3_config\n'
 (
     case_name=stock_runtime
     setup "$case_name"
-    # Restore the real inspection functions for paths and systemd responses.
+    # Restore the real inspection functions, with the synthetic profile hashes.
     load_controller
+    alsa_reviewed_c3() { printf '%s\n' "$reviewed"; }
     AUDIOD="$R/usr/sbin/audiod"
     mkdir -p "$R/usr/sbin" "$R/usr/bin" "$R/lib" "$R/usr/lib" "$R/proc/101" "$R/proc/102"
     lib="$R/usr/lib/libasound.so.2.0.0"
@@ -345,7 +348,7 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
         unit=$2
         case "$3:$4:${5:-}" in
             --all:-p:DropInPaths)
-                printf 'DropInPaths=%s\nNeedDaemonReload=no\nTransient=no\nBoundBy=\nConsistsOf=\nPropagatesStopTo=\n' "${drop_in:-}"
+                printf 'DropInPaths=%s\nNeedDaemonReload=no\nBoundBy=\nConsistsOf=\nPropagatesStopTo=\n' "${drop_in:-}"
                 printf 'ExecStartPre=%s\n' "${start_pre:-}"
                 printf 'Type=%s\nRestart=%s\n' "${service_type:-simple}" "${restart_policy:-on-failure}"
                 if [ "$unit" = audiod.service ]; then
@@ -418,8 +421,12 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     ln -s "$lib" "$refs/400-500"
     if drop_in=override.conf alsa_scope; then die "Unit drop-in accepted."; fi
     if start_pre=unexpected alsa_scope; then die "Unexpected unit startup command accepted."; fi
-    service_type=notify restart_policy=no unit_environment='' alsa_scope || die "Compatible service properties were rejected."
+    service_type=notify restart_policy=no unit_environment='LD_LIBRARY_PATH=/vendor/dependencies LG_AUDIO=1' alsa_scope ||
+        die "Compatible service properties were rejected."
     if unit_environment=LD_PRELOAD=/tmp/replacement.so alsa_scope; then die "Unexpected preload accepted."; fi
+    if unit_environment='"LD_PRELOAD=/usr/lib/libsystrim.so.3 /tmp/replacement.so"' alsa_scope; then
+        die "Multiple preloads inside a quoted assignment were accepted."
+    fi
     audiod_args='--different-stock-args' alsa_scope || die "Changed systemd command rendering was rejected."
     if audiod_command=/bin/sh alsa_scope; then die "Wrapped audiod executable accepted."; fi
     if extra_command=' { path=/bin/sh ; }' alsa_scope; then die "Multiple service commands accepted."; fi
@@ -434,14 +441,9 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     printf 'HOME=/home/root\000INVOCATION_ID=%032d\000LD_LIBRARY_PATH=/usr/lib:/mnt/bsppart/bsp/usr/lib\000' \
         1 > "$R/proc/101/environ"
     check alsa_activation_runtime "$alsa_old"
-    for path in /unexpected /usr/lib: /usr/lib::/lib /mnt/bsppart/bsp/../lib; do
-        printf 'HOME=/home/root\000INVOCATION_ID=%032d\000LD_LIBRARY_PATH=%s\000' 1 "$path" > "$R/proc/101/environ"
-        if alsa_activation_runtime "$alsa_old"; then die "Unexpected library path accepted."; fi
-    done
-    chmod 777 "$R/mnt/bsppart/bsp/lib"
-    cp "$R/env" "$R/proc/101/environ"
-    if alsa_activation_runtime "$alsa_old"; then die "Writable library path accepted."; fi
-    chmod 755 "$R/mnt/bsppart/bsp/lib"
+    printf 'HOME=/home/root\000INVOCATION_ID=%032d\000LD_LIBRARY_PATH=/vendor/dependencies:/tmp/optional\000ALSA_PCM_CARD=LG\000LD_BIND_NOW=1\000' \
+        1 > "$R/proc/101/environ"
+    check alsa_activation_runtime "$alsa_old"
     tr '\000' '\n' < "$R/env" | sed 's|^LD_PRELOAD=.*|LD_PRELOAD=/tmp/replacement.so|' |
         tr '\n' '\000' > "$R/proc/101/environ"
     if alsa_activation_runtime "$alsa_old"; then die "Unexpected audiooutputd preload accepted."; fi
@@ -466,6 +468,8 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     check alsa_activation_runtime "$alsa_old"
     rm "$view$R/etc"
     mkdir "$view$R/etc"
+    cp -R "$R/etc/." "$view$R/etc/"
+    check alsa_activation_runtime "$alsa_old"
     printf 'different configuration\n' > "$view$R/etc/asound.conf"
     if alsa_activation_runtime "$alsa_old"; then die "A private system configuration was accepted."; fi
 )

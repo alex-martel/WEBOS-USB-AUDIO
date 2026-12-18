@@ -104,24 +104,35 @@ alsa_player_loader() (
 # loaded units would run even if their current executables are stock.
 alsa_scope() (
     for unit in "$alsa_unit" audiod.service; do
-        fields=$(alsa_ctl show "$unit" --all -p DropInPaths -p NeedDaemonReload -p Transient \
+        fields=$(alsa_ctl show "$unit" --all -p DropInPaths -p NeedDaemonReload \
             -p RequiredBy -p Requires -p BoundBy -p ConsistsOf -p PropagatesStopTo \
-            -p ExecStartPre -p ExecStartPost -p ExecStop -p ExecStopPost -p Environment -p ExecStart) || return 1
+            -p ExecCondition -p ExecStartPre -p ExecStartPost -p ExecStop -p ExecStopPost -p Environment -p ExecStart) || return 1
         name=${unit%.service}
         printf '%s\n' "$fields" | awk -F= -v name="$name" -v preload="$alsa_preload" '
+            function unsafe_loader(env, preload, item) {
+                sub(/^[[:space:]]+/, "", env)
+                while (match(env, /^("[^"]*"|[^[:space:]]+)/)) {
+                    item = substr(env, 1, RLENGTH)
+                    env = substr(env, RLENGTH + 1)
+                    sub(/^[[:space:]]+/, "", env)
+                    gsub(/^"|"$/, "", item)
+                    if (item ~ /^LD_(PRELOAD|AUDIT)=./ && item != "LD_PRELOAD=" preload) return 1
+                }
+                return 0
+            }
             { value[$1] = substr($0, length($1) + 2) }
             END {
                 if (!("DropInPaths" in value) || !("BoundBy" in value) ||
                     !("ConsistsOf" in value) || !("PropagatesStopTo" in value) || !("RequiredBy" in value) ||
                     value["DropInPaths"] != "" || value["NeedDaemonReload"] != "no" ||
-                    value["Transient"] != "no" || value["BoundBy"] != "" || value["ConsistsOf"] != "" ||
-                    value["PropagatesStopTo"] != "" || value["ExecStartPre"] != "" ||
+                    value["BoundBy"] != "" || value["ConsistsOf"] != "" ||
+                    value["PropagatesStopTo"] != "" || value["ExecCondition"] != "" || value["ExecStartPre"] != "" ||
                     value["ExecStartPost"] != "" || value["ExecStop"] != "" || value["ExecStopPost"] != "") exit 1
                 if (split(value["ExecStart"], command, /[{][[:space:]]*path=/) != 2 ||
                     command[2] !~ ("^/usr/sbin/" name "[[:space:];]")) exit 1
                 if (name == "audiooutputd")
                     exit !(value["RequiredBy"] == "audiod.service" &&
-                        (value["Environment"] == "" || value["Environment"] == "LD_PRELOAD=" preload))
+                        !unsafe_loader(value["Environment"], preload))
                 exit !(value["RequiredBy"] == "" && (" " value["Requires"] " ") ~ / audiooutputd[.]service /)
             }' || return 1
     done
@@ -141,35 +152,6 @@ alsa_service_identity() (
     alsa_valid_invocation "$invocation" && printf '%s %s\n' "$pid" "$invocation"
 )
 
-# Compare file identity in the process mount namespace, including the
-# absence of alternative configuration paths.
-alsa_visible() {
-    if [ -e "$1" ]; then [ "$proc/root$1" -ef "$1" ]
-    else [ ! -L "$1" ] && [ ! -e "$proc/root$1" ] && [ ! -L "$proc/root$1" ]; fi
-}
-
-alsa_search_path() (
-    case "$1" in ''|:*|*:|*::*|*[!A-Za-z0-9_./:-]*) return 1 ;; esac
-    IFS=:
-    set -f
-    for entry in $1; do
-        case "$entry" in */../*|*/..|*/./*|*/.|*//*|*/) return 1 ;; esac
-        case "$entry" in
-            /lib|/lib64|/usr/lib|/usr/lib64|/mnt/bsppart/*/lib|/mnt/license/*/lib) ;;
-            *) return 1 ;;
-        esac
-        dir="$R$entry"
-        alsa_visible "$dir" || return 1
-        while [ ! -e "$dir" ] && [ ! -L "$dir" ]; do dir=${dir%/*}; done
-        dir=$(readlink -f "$dir") || return 1
-        case "$dir" in "$R"|"$R/lib"|"$R/lib64"|"$R/usr/lib"|"$R/usr/lib64"|"$R/mnt/bsppart"|"$R/mnt/bsppart/"*|"$R/mnt/license"|"$R/mnt/license/"*|"$R/mnt") ;; *) return 1 ;; esac
-        while [ "$dir" != "$R" ]; do
-            alsa_dir_ok "$dir" || return 1
-            dir=${dir%/*}
-        done
-    done
-)
-
 alsa_running() (
     identity=$(alsa_service_identity "$alsa_unit") || return 1
     pair=$(alsa_service_identity audiod.service) || return 1
@@ -186,39 +168,23 @@ alsa_activation_runtime() (
 $1
 EOF_ACTIVATION
     proc="$R/proc/$pid"
-    awk '$1 == "Uid:" && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 {root=1} END {exit !root}' "$proc/status" ||
-        return 1
-    for path in "$R/tmp" "$ALSA_RUNTIME" "$alsa_home" "$alsa_link" "$alsa_home/.config/alsa" \
-        "$alsa_stock" "$R/etc/asound.conf" "$R/usr/etc/asound.conf" "$R/usr/share/alsa/alsa.conf.d" \
-        "$R/var/lib/alsa/conf.d" "$R/usr/etc/alsa/conf.d" "$R/etc/alsa/conf.d"; do
-        alsa_visible "$path" || return 1
-        case "$path" in */conf.d|*/alsa.conf.d)
-            for include in 50-pulseaudio.conf 99-pulseaudio-default.conf; do
-                alsa_visible "$path/$include" || return 1
-            done ;;
-        esac
-    done
-    lib=$(alsa_library) && alsa_map_matches "$proc/maps" libasound.so "$lib" || return 1
-    environment=$(tr '\000' '\n' < "$proc/environ" | awk -F= -v id="$invocation" -v preload="$alsa_preload" '
-        $1 ~ /^(HOME|INVOCATION_ID|LD_.*|XDG_CONFIG_HOME|ALSA_.*)$/ {
+    view="$proc/root"
+    awk '$1 == "Uid:" && $5 == 0 {root=1} END {exit !root}' "$proc/status" &&
+        [ "$view$alsa_home" -ef "$alsa_home" ] && [ "$view$ALSA_RUNTIME" -ef "$ALSA_RUNTIME" ] &&
+        lib=$(alsa_library) && alsa_map_matches "$proc/maps" libasound.so "$lib" || return 1
+    preload=$(tr '\000' '\n' < "$proc/environ" | awk -F= -v id="$invocation" -v preload="$alsa_preload" '
+        $1 ~ /^(HOME|INVOCATION_ID|XDG_CONFIG_HOME|ALSA_CONFIG_(DIR|PATH)|LD_(PRELOAD|AUDIT))$/ {
             if (seen[$1]++) exit 1
             if ($0 == "HOME=/home/root") home=1
             else if ($0 == "INVOCATION_ID=" id) invocation=1
-            else if ($0 == "LD_PRELOAD=" preload || $0 ~ /^LD_LIBRARY_PATH=[A-Za-z0-9_.\/:-]+$/) print
-            else exit 1
+            else if ($0 == "LD_PRELOAD=" preload) print preload
+            else if ($0 !~ /^(XDG_CONFIG_HOME=(\/home\/root\/\.config)?|ALSA_CONFIG_DIR=\/usr\/share\/alsa|ALSA_CONFIG_PATH=\/usr\/share\/alsa\/alsa\.conf|LD_PRELOAD=|LD_AUDIT=)$/) exit 1
         }
         END { if (!home || !invocation) exit 1 }') || return 1
-    for item in $environment; do
-        case "$item" in
-            LD_LIBRARY_PATH=*) alsa_search_path "${item#*=}" || return 1 ;;
-            LD_PRELOAD=*)
-                preload=$(readlink -f "$R$alsa_preload") || return 1
-                case "$preload" in "$R/usr/lib"/libsystrim.so.3|"$R/usr/lib"/libsystrim.so.3.*) ;; *) return 1 ;; esac
-                alsa_map_matches "$proc/maps" libsystrim.so "$preload" || return 1 ;;
-            *) return 1 ;;
-        esac
-    done
-
+    if [ -n "$preload" ]; then
+        preload=$(readlink -f "$R$preload") && alsa_map_matches "$proc/maps" libsystrim.so "$preload" || return 1
+    fi
+    alsa_config_clear "$view" "${2:-}"
 )
 
 # Use the manager's clock, and wait out its checked rate limit once.
@@ -293,40 +259,42 @@ alsa_hash_matches() {
     [ -f "$1" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
 }
 
+# Verify the effective stock files in the loader's filesystem view.
+# Check the generated link and its gate directly after the restart.
 alsa_config_clear() (
-    alsa_runtime_ok && alsa_dir_ok "$R/home" && alsa_dir_ok "$alsa_home" || return 1
-    if [ -e "$alsa_home/.config" ] || [ -L "$alsa_home/.config" ]; then
-        alsa_dir_ok "$alsa_home/.config" || return 1
+    view=${1:-}
+    if [ -n "${2:-}" ]; then
+        [ "$(readlink "$view$alsa_link")" = "$2" ] && [ "$view$2" -ef "$2" ] &&
+            [ "$view$ALSA_SESSION/gate.conf" -ef "$ALSA_SESSION/gate.conf" ] || return 1
+    elif [ -e "$view$alsa_link" ] || [ -L "$view$alsa_link" ]; then return 1
     fi
-    for path in "$alsa_link" "$alsa_home/.config/alsa" "$R/usr/etc/asound.conf"; do
-        [ ! -e "$path" ] && [ ! -L "$path" ] || return 1
+    for path in "$alsa_home/.config/alsa" "$R/usr/etc/asound.conf"; do
+        [ ! -e "$view$path" ] && [ ! -L "$view$path" ] || return 1
     done
     read -r master system pulse default <<EOF_PROFILE
 $(alsa_reviewed_c3)
 EOF_PROFILE
-    alsa_hash_matches "$alsa_stock" "$master" &&
-        [ ! -L "$R/etc/asound.conf" ] && alsa_hash_matches "$R/etc/asound.conf" "$system" || return 1
+    alsa_hash_matches "$view$alsa_stock" "$master" &&
+        [ ! -L "$view$R/etc/asound.conf" ] && alsa_hash_matches "$view$R/etc/asound.conf" "$system" || return 1
     pulse_dir='' default_dir=''
-    for dir in "$R/var/lib/alsa/conf.d" "$R/usr/etc/alsa/conf.d" "$R/etc/alsa/conf.d"; do
+    for dir in "$view$R/var/lib/alsa/conf.d" "$view$R/usr/etc/alsa/conf.d" "$view$R/etc/alsa/conf.d"; do
         [ ! -L "$dir" ] || return 1
         for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
             if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
-            [ -L "$entry" ] || return 1
             name=${entry##*/}
             case "$name" in
-                50-pulseaudio.conf)
-                    [ -z "$pulse_dir" ] || return 1
-                    pulse_dir=$dir hash=$pulse
-                    ;;
-                99-pulseaudio-default.conf)
-                    [ -z "$default_dir" ] || return 1
-                    default_dir=$dir hash=$default
-                    ;;
+                50-pulseaudio.conf) [ -z "$pulse_dir" ] || return 1; pulse_dir=$dir hash=$pulse ;;
+                99-pulseaudio-default.conf) [ -z "$default_dir" ] || return 1; default_dir=$dir hash=$default ;;
                 *) return 1 ;;
             esac
             target="$R/usr/share/alsa/alsa.conf.d/$name"
-            [ "$(readlink -f "$entry")" = "$target" ] &&
-                [ ! -L "$target" ] && alsa_hash_matches "$target" "$hash" || return 1
+            link=$(readlink "$entry") || return 1
+            # Resolve absolute links in the daemon's root, not the caller's.
+            case "$link" in
+                /*) [ "$link" = "$target" ] || return 1 ;;
+                *) [ "$entry" -ef "$view$target" ] || return 1 ;;
+            esac
+            [ ! -L "$view$target" ] && alsa_hash_matches "$view$target" "$hash" || return 1
         done
     done
     [ -n "$pulse_dir" ] && [ "$pulse_dir" = "$default_dir" ]
@@ -407,7 +375,8 @@ EOF_NEW
 
 alsa_check_start() {
     [ ! -e "$ALSA_SESSION" ] && [ ! -L "$ALSA_SESSION" ] || die "An ALSA session needs restoration."
-    alsa_config_clear || die "The stock ALSA paths are unavailable or custom ALSA configuration exists."
+    alsa_dir_ok "$R/home" && alsa_dir_ok "$alsa_home" && [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] ||
+        die "The stock ALSA paths are unavailable or custom ALSA configuration exists."
     alsa_previous=$(sound_get)
     case "$alsa_previous" in
         ''|*[!A-Za-z0-9_]*|*usb*)
@@ -446,7 +415,7 @@ alsa_nonce() {
 alsa_before_restart() { alsa_scope && alsa_invocations_match "$alsa_old"; }
 
 alsa_publish() {
-    if ! alsa_config_clear || ! alsa_activation_runtime "$alsa_old" || ! alsa_before_restart; then
+    if ! alsa_activation_runtime "$alsa_old" || ! alsa_before_restart; then
         die "The audio services or ALSA configuration changed before publication."
     fi
     if [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "$1" ||
@@ -737,7 +706,7 @@ alsa_app_arm() {
     alsa_app_phase activating || die "Could not save ALSA restart intent."
     alsa_active=$(alsa_restart_pair "$alsa_old") || die "Could not verify the activation restart."
     alsa_app_phase loaded || die "Could not save the verified activation restart."
-    alsa_activation_runtime "$alsa_active" ||
+    alsa_activation_runtime "$alsa_active" "$alsa_override" ||
         die "The stock audio service or restart scope could not be verified."
     alsa_authorize_active "$1"
     alsa_app_phase native || die "Could not record native USB ownership."
