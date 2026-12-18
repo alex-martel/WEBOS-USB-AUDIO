@@ -17,6 +17,11 @@ load_controller() {
     . "$HERE/alsa/trial.sh"
 }
 
+# Exercise the production startup-hook writer without starting the app CLI.
+sed -n '/^hook_write() {/,/^hook_remove() {/p' "$HERE/usb-audio.sh" > "$TEST_ROOT/hook-helpers"
+# shellcheck source=/dev/null
+. "$TEST_ROOT/hook-helpers"
+
 setup() {
     R="$TEST_ROOT/$1"
     ALSA_RUNTIME="$R/tmp/ua-alsa"
@@ -28,6 +33,7 @@ setup() {
     OWNERS="$R/owners"
     ADDED="$DATA/added"
     PREV="$DATA/prev-output"
+    HOOK="$R/50-usb-audio"
     MODE=profile
     MOUNTS="$R/mounts"
     ASOUND="$R/asound"
@@ -95,6 +101,10 @@ setup() {
                         [ -L "$alsa_link" ] && [ "$case_name" != restart-fails ] &&
                         [ ! -f "$R/fail-activation" ] || return 1
                     if [ -f "$R/app-test" ]; then grep -Eq ' activating( |$)' "$ALSA_RECORD" || return 1; fi
+                    case "$case_name" in
+                        app-hook-replaced) printf 'S=%s\nexit 99\n' "$ALSA_SCRIPT" > "$HOOK" ;;
+                        app-native-changed) : > "$R/native-live" ;;
+                    esac
                 fi
                 old=$(cat "$R/invocation")
                 printf '%s\n' "$((old + 1))" > "$R/invocation"
@@ -131,11 +141,16 @@ setup() {
         if [ -f "$R/app-test" ]; then printf 'convert\n'; fi
         cat "$R/endpoint" "$R/interface"
     }
-    alsa_idle_native() { [ "$(sound_get)" = "$alsa_previous" ] && [ -z "$(owners)" ]; }
     sound_get() { cat "$R/route"; }
     is_usb() { [ "$1" = usb_speaker ]; }
     sound_handback() { record "handback $1"; printf '%s\n' "$1" > "$R/route"; }
-    sp_live() { LIVE=''; }
+    sp_live() {
+        LIVE=''
+        if [ -f "$R/native-live" ]; then LIVE=usbSoundOutput; fi
+    }
+    check_all() { STOCK='' KERNEL=ready; sp_live; }
+    sp_mounted() { return 1; }
+    watch_pid() { return 1; }
     sp_on() {
         record profile-on
         case "$case_name" in interrupted|app-interrupted-native) exit 130 ;; esac
@@ -685,14 +700,11 @@ setup_app() {
     ALSA_RECORD="$ALSA_STORE/record"
     APP_ID=org.ohmybahgosh.usbaudio
     APPS="$R/apps"
-    HOOK="$R/50-usb-audio"
     SELF="$HERE/usb-audio.sh"
     HELPER="$HERE/ua.js"
     default_owner() { say "$APP_ID"; }
     alsa_update_busy() { [ -f "$R/updating" ]; }
     configd_up() { return 0; }
-    hook_write() { printf 'S=%s\n' "$1" > "$HOOK"; }
-    hook_remove() { rm "$HOOK"; }
     alsa_c3_digest() { alsa_digest=$digest; }
     secure_data() { mkdir -p "$DATA"; }
     note_prev() { write_file "$PREV" "$(sound_get)"; }
@@ -751,6 +763,30 @@ app_case() (
         check missing "$ALSA_RECORD"
         return 0
     fi
+    if [ "$case_name" = app-foreign-hook ]; then
+        # Even the exact owned template is foreign if present at preflight.
+        check hook_write "$ALSA_SCRIPT" "${ALSA_SCRIPT%/*}/boot.log"
+        if cmd_alsa_app on; then die "Accepted a preexisting startup hook."; fi
+        check test -f "$HOOK"
+        check missing "$ALSA_RECORD"
+        check test ! -s "$R/trace"
+        return 0
+    fi
+    case "$case_name" in
+        app-hook-replaced|app-native-changed)
+            if cmd_alsa_app on; then die "Accepted a precondition change during restart."; fi
+            check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
+            check grep -Eq ' loaded( |$)' "$ALSA_RECORD"
+            check expect_trace 'probe
+activation-restart'
+            if [ "$case_name" = app-hook-replaced ]; then
+                check cmd_alsa_app off
+                check grep -Fxq 'exit 99' "$HOOK"
+                check missing "$ALSA_RECORD"
+            fi
+            return 0
+            ;;
+    esac
     if [ "$case_name" = app-probe-fails ]; then
         : > "$R/fail-probe"
         if cmd_alsa_app on; then die "Accepted a failed conversion probe."; fi
@@ -929,7 +965,8 @@ watch-start'
 
 for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route \
     app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
-    app-reboot app-shared-deleted app-mixed app-updating app-conflict app-probe-fails app-usb-start app-speaker-start app-replaced-link app-other-owner app-restore-uncertain; do
+    app-reboot app-shared-deleted app-mixed app-updating app-conflict app-foreign-hook app-hook-replaced \
+    app-native-changed app-probe-fails app-usb-start app-speaker-start app-replaced-link app-other-owner app-restore-uncertain; do
     app_case "$app_test"
     passed=$((passed + 1))
     printf 'ok   %s\n' "$app_test"

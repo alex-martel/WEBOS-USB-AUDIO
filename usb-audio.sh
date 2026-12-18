@@ -753,14 +753,17 @@ hook_install() {
 }
 hook_write() {
     mkdir -p "${HOOK%/*}" || return 1
-    cat > "$HOOK.new" <<EOF
+    hook_body "$@" > "$HOOK.new" || return 1
+    chmod 755 "$HOOK.new" && mv -f "$HOOK.new" "$HOOK"
+}
+hook_body() {
+    cat <<EOF
 #!/bin/sh
 # USB Audio startup: apply or reconcile the selected backend.
 S=$1
 [ -f "\$S" ] && (sh "\$S" apply < /dev/null > $2 2>&1 &)
 exit 0
 EOF
-    chmod 755 "$HOOK.new" && mv -f "$HOOK.new" "$HOOK"
 }
 hook_remove() { rm -f "$HOOK"; }
 # copier_copy FILE: the copier next to the hook's copy of the script, when

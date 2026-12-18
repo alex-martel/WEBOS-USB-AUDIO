@@ -1707,7 +1707,8 @@ test_alsa_packaged_recovery() {
         "$profile_nonce" "$profile_boot" > "$_store/record"
     chmod 600 "$_store/record"
     ln -s "$UA_ROOT/tmp/ua-alsa/session/override.$profile_nonce.conf" "$UA_ROOT/home/root/.asoundrc"
-    printf '%s\n' 'S=/var/lib/webosbrew/usb-audio-alsa/usb-audio.sh' > "$(HOOK)"
+    run_profile_helper hook_write /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh /var/lib/webosbrew/usb-audio-alsa/boot.log
+    check "recovery hook created" is "$RC" 0
     app_install
     release 9.9.9
     run update-check

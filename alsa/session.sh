@@ -306,8 +306,13 @@ EOF_PROFILE
 )
 
 alsa_idle_native() {
+    if [ "${1:-}" = recovery-hook ]; then
+        alsa_app_hook_owned || return 1
+    else
+        [ ! -e "$HOOK" ] && [ ! -L "$HOOK" ] || return 1
+    fi
     [ "$MODE" = profile ] && [ -z "$(owners)" ] &&
-    [ ! -e "$HOOK" ] && [ ! -L "$HOOK" ] && ! copying && ! sp_mounted &&
+    ! copying && ! sp_mounted &&
     ! copy_pid >/dev/null && ! watch_pid >/dev/null &&
     check_all && [ -z "$LIVE$STOCK" ] && [ "$KERNEL" = ready ] &&
     [ "$(sound_get)" = "$alsa_previous" ]
@@ -433,7 +438,7 @@ alsa_authorize_active() {
     read -r _ alsa_invocation _ _ alsa_pair_invocation <<EOF_ACTIVE
 $alsa_active
 EOF_ACTIVE
-    if [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native || ! alsa_owned_link "$alsa_override" ||
+    if [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "$@" || ! alsa_owned_link "$alsa_override" ||
         ! alsa_gate authorize "$alsa_invocation" "$alsa_card" "${alsa_negotiation:-fixed}" ||
         ! alsa_invocations_match "$alsa_active"; then
         die "Activation changed before the native USB switch."
@@ -483,6 +488,12 @@ alsa_lock() {
 # boundary. The gate, invocation pair and override are per-boot.
 alsa_private_file() {
     [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c '%u %a' "$1")" = "0 600" ]
+}
+
+alsa_app_hook_owned() {
+    [ ! -L "$HOOK" ] && [ -f "$HOOK" ] &&
+        [ "$(stat -c '%u %a' "$HOOK")" = "0 755" ] &&
+        hook_body "$ALSA_SCRIPT" "${ALSA_SCRIPT%/*}/boot.log" | cmp -s - "$HOOK"
 }
 
 alsa_app_read() {
@@ -631,7 +642,7 @@ alsa_app_on() {
     alsa_app_phase activating || die "Could not save ALSA restart intent."
     alsa_restart_activation
     alsa_app_phase loaded || die "Could not save the verified activation restart."
-    alsa_authorize_active
+    alsa_authorize_active recovery-hook
     alsa_app_phase native || die "Could not record native USB ownership."
     if ! write_file "$ADDED" 1 || ! owner_add "$app_owner" || ! sp_on "$SP_SRC-$app_nonce"; then
         die "Could not enable native USB for the compatibility owner."
@@ -749,8 +760,7 @@ alsa_app_off() {
     fi
     owner_del "$app_owner" || die "Could not release the ALSA compatibility owner."
     if [ -z "$other_owners" ]; then rm -f "$ADDED" || die "Could not clear native USB ownership."; fi
-    if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] &&
-        [ ! -L "$HOOK" ] && grep -Fxq "S=$ALSA_SCRIPT" "$HOOK" 2>/dev/null; then
+    if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] && alsa_app_hook_owned; then
         hook_remove || die "Could not clear the owned ALSA startup hook."
     fi
     if ! sync || ! rm "$ALSA_RECORD"; then die "Could not clear ALSA recovery state."; fi
