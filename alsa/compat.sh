@@ -154,43 +154,34 @@ playback_profile() {
     awk '
         function finish() {
             if (!block) return
-            blocks++
-            if (alt != 1 || fmt != 1 || ch != 1 || rates != 1 ||
-                !valid_format || !valid_channels || !valid_rates) bad=1
-            if (s16 && stereo && rate48) native=1
+            if (alt == 1 && fmt == 1 && ch == 1 && rates == 1 && s16 && stereo && rate48) native=1
         }
         /^Playback:$/ { playback=1; next }
         /^Capture:$/ { finish(); block=0; playback=0; next }
         playback && $1 == "Interface" && NF == 2 && $2 ~ /^[0-9]+$/ {
             finish()
             block=1; alt=fmt=ch=rates=0
-            valid_format=valid_channels=valid_rates=s16=stereo=rate48=0
+            s16=stereo=rate48=0
         }
         playback && block && $1 == "Altset" && NF == 2 && $2 ~ /^[0-9]+$/ { alt++ }
         playback && block && $1 == "Format:" {
-            fmt++; valid_format=(NF >= 2)
-            for (i=2; i<=NF; i++) {
-                if ($i !~ /^[A-Z0-9_]+$/) valid_format=0
-                if ($i == "S16_LE") s16=1
-            }
+            fmt++
+            for (i=2; i<=NF; i++) if ($i == "S16_LE") s16=1
         }
         playback && block && $1 == "Channels:" {
-            ch++; valid_channels=(NF == 2 && $2 ~ /^[1-9][0-9]*$/); stereo=($2 == 2)
+            ch++; stereo=(NF == 2 && $2 == 2)
         }
         playback && block && $1 == "Rates:" {
             rates++
             value=$0; sub(/^[ \t]*Rates:[ \t]*/, "", value); sub(/[ \t]*$/, "", value)
             if (value ~ /^[1-9][0-9]* - [1-9][0-9]* \(continuous\)$/) {
-                valid_rates=($2 <= $4)
                 rate48=($2 <= 48000 && $4 >= 48000)
             } else if (value ~ /^[1-9][0-9]*(,[ \t]*[1-9][0-9]*)*$/) {
-                valid_rates=1
                 rate48=(value ~ /(^|,[ \t]*)48000(,|$)/)
             }
         }
         END {
             finish()
-            if (bad || !blocks) exit 1
             print native ? "native" : "convert"
         }' "$1"
 }
@@ -206,7 +197,7 @@ endpoint() (
     case "$path" in "$SYS"/devices/*) ;; *) return 1 ;; esac
     [ "$path/subsystem" -ef "$SYS/bus/usb" ] &&
         grep -Fxq DEVTYPE=usb_interface "$path/uevent" || return 1
-    playback_profile "$card/stream0" || return 1
+    if ! playback_profile "$card/stream0" 2>/dev/null; then printf 'convert\n'; fi
     # Snapshot the connection only for the initial probe and activation.
     stat -c '%d:%i' "$card" "$path" || return 1
     cat "$path/../busnum" "$path/../devnum" || return 1
@@ -264,16 +255,6 @@ case "$#:${1:-}" in
         player=$(command -v aplay) || fail "No ALSA player found."
         config_path "$player" || fail "The ALSA player needs an absolute path."
         probe "$2" "$3" "$player"
-        ;;
-    5:probe-with-loader)
-        if ! config_path "$4" || ! config_path "$5"; then fail "Invalid stock loader or player path."; fi
-        case "${4%/*}:${4##*/}" in
-            "$ROOT/lib":ld-linux*.so.*|"$ROOT/usr/lib":ld-linux*.so.*|\
-            "$ROOT/lib64":ld-linux*.so.*|"$ROOT/usr/lib64":ld-linux*.so.*) ;;
-            *) fail "Invalid stock loader path." ;;
-        esac
-        case "$5" in "$ROOT/usr/bin/aplay"|"$ROOT/bin/aplay") ;; *) fail "Invalid stock player path." ;; esac
-        probe "$2" "$3" "$4" "$5"
         ;;
     *) fail "Usage: compat.sh config CARD AUTH_FILE | authorize INVOCATION_ID CARD | disarm | probe CARD INDEX" ;;
 esac

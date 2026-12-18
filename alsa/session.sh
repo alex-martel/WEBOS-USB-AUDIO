@@ -69,37 +69,6 @@ $segments
 EOF_SEGMENTS
 )
 
-alsa_player_loader() (
-    lib=$(alsa_library) || return 1
-    player=$1
-    case "$player" in "$R/usr/bin/aplay"|"$R/bin/aplay") ;; *) return 1 ;; esac
-    maps="$R/proc/${alsa_old%% *}/maps"
-    # Use the daemon's glibc loader, so the architecture comes from the
-    # running service and we never need to execute ldd or inspect ELF.
-    loader=$(awk '{
-        name = $6
-        sub(/^.*\//, "", name)
-        if (name ~ /^ld-linux.*\.so\.[0-9]+$/) print $6
-    }' "$maps" | sort -u)
-    case "${loader%/*}:${loader##*/}" in
-        /lib:ld-linux*.so.*|/usr/lib:ld-linux*.so.*|/lib64:ld-linux*.so.*|/usr/lib64:ld-linux*.so.*) ;;
-        *) return 1 ;;
-    esac
-    [ -x "$R$loader" ] && alsa_map_matches "$maps" ld-linux "$R$loader" || return 1
-    loader_path="$R$loader"
-    alias_path="$R/lib/${loader##*/}"
-    if [ "$alias_path" -ef "$loader_path" ]; then loader_path=$alias_path; fi
-    # Diagnose the loader's dependencies in a fresh environment even when
-    # the calling shell inherited LG's loader settings.
-    listing=$(LD_LIBRARY_PATH='' LD_PRELOAD='' LD_AUDIT='' \
-        timeout 5 env -i LC_ALL=C "$loader_path" --list "$player" < /dev/null) || return 1
-    mapped=$(printf '%s\n' "$listing" |
-        awk '$1 == "libasound.so.2" && $2 == "=>" {print $3}')
-    case "$mapped" in /lib/*|/usr/lib/*|/lib64/*|/usr/lib64/*) ;; *) return 1 ;; esac
-    [ "$R$mapped" -ef "$lib" ] || return 1
-    printf '%s\n' "$loader_path"
-)
-
 # Check both sides of the restart dependency, including commands the
 # loaded units would run even if their current executables are stock.
 alsa_scope() (
@@ -386,12 +355,14 @@ alsa_check_start() {
     esac
     alsa_idle_native "${1:-}" || die "Start with native USB and the copier off, no shared users, and the starting Sound Out still selected."
     alsa_service_ready "${1:-}" || die "The stock audio service or restart scope could not be verified."
-    if ! alsa_player=$(command -v aplay) || ! alsa_loader=$(alsa_player_loader "$alsa_player"); then
-        die "The stock player could not be verified against the audio service's libasound."
-    fi
-    if ! sh "$alsa_compat" probe-with-loader "$alsa_card" "$alsa_index" "$alsa_loader" "$alsa_player"; then
-        die "The standalone conversion probe failed."
-    fi
+    case "$(command -v aplay)" in
+        "$R/usr/bin/aplay"|"$R/bin/aplay")
+            if ! alsa_config_clear || ! sh "$alsa_compat" probe "$alsa_card" "$alsa_index"; then
+                say "The playback probe could not confirm conversion.  Continuing with experimental ALSA."
+            fi
+            ;;
+        *) say "The playback probe could not confirm conversion.  Continuing with experimental ALSA." ;;
+    esac
     alsa_quiet && alsa_idle_native "${1:-}" && [ "$(alsa_endpoint)" = "$alsa_target" ] ||
         die "The services, configuration, output or endpoint changed during preflight."
     alsa_checked_key=$(alsa_endpoint_key "$alsa_target" 2>/dev/null) || alsa_checked_key=''

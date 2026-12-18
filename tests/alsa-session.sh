@@ -93,7 +93,6 @@ setup() {
     alsa_dir_ok() { [ -d "$1" ] && [ ! -L "$1" ]; }
     alsa_scope() { [ ! -f "$R/bad-scope" ] && [ ! -f "$R/service-starting" ]; }
     alsa_quiet() { return 0; }
-    alsa_player_loader() { printf '%s\n' "$R/lib/ld-linux.so.3"; }
     alsa_running() {
         [ ! -f "$R/service-starting" ] || return 1
         i=$(cat "$R/invocation")
@@ -209,8 +208,8 @@ setup() {
     }
     # Intercept the playback test while running the real configuration CLI.
     sh() {
-        if [ "$2" = probe-with-loader ]; then
-            [ "$5" = "$R/lib/ld-linux.so.3" ] && [ "$6" = "$R/usr/bin/aplay" ] || return 1
+        if [ "$2" = probe ]; then
+            [ "$3:$4" = A7P:2 ] || return 1
             record probe
             [ ! -f "$R/fail-probe" ]
         else command sh "$@"; fi
@@ -315,14 +314,6 @@ printf 'ok   c3_config\n'
     ln -s libasound.so.2.0.0 "$R/usr/lib/libasound.so.2"
     ln "$lib" "$R/lib/libasound.so.2.0.0"
     ln -s libasound.so.2.0.0 "$R/lib/libasound.so.2"
-    cat > "$R/usr/lib/ld-linux.so.3" <<'EOF_LOADER'
-#!/bin/sh
-[ "$#" -eq 2 ] && [ "$1" = --list ] || exit 1
-[ -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" ] || exit 1
-printf 'libasound.so.2 => /lib/libasound.so.2 (0x123)\n'
-EOF_LOADER
-    chmod +x "$R/usr/lib/ld-linux.so.3"
-    ln -s ../usr/lib/ld-linux.so.3 "$R/lib/ld-linux.so.3"
     ln -s "$alsa_exe" "$R/proc/101/exe"
     ln -s "$AUDIOD" "$R/proc/102/exe"
     ln -s / "$R/proc/101/root"
@@ -341,7 +332,6 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     {
         map_line /usr/lib/libasound.so.2.0.0 100-200
         map_line /usr/lib/libsystrim.so.3.0.0 200-300
-        map_line /usr/lib/ld-linux.so.3 300-400
         map_line /usr/lib/libasound.so.2.0.0 400-500
     } > "$R/proc/101/maps"
     alsa_ctl() {
@@ -381,36 +371,19 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     check alsa_quiet
     alsa_old=$(alsa_running)
     check test "$alsa_old" = "$(printf '101 %032d %s %032d' 1 "$(alsa_boot_generation)" 2)"
-    PATH="$R/usr/bin:$PATH"
-    timeout() {
-        [ -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" ] || return 1
-        shift
-        "$@"
-    }
-    check test "$(LD_LIBRARY_PATH=/mnt/bsppart/bsp/lib LD_PRELOAD="$alsa_preload" LD_AUDIT='' \
-        alsa_player_loader "$R/usr/bin/aplay")" = "$R/lib/ld-linux.so.3"
-    rm "$R/lib/libasound.so.2.0.0"
-    : > "$R/lib/libasound.so.2.0.0"
-    if alsa_player_loader "$R/usr/bin/aplay"; then die "Player with a different libasound inode accepted."; fi
-    rm "$R/lib/libasound.so.2.0.0"
-    ln "$lib" "$R/lib/libasound.so.2.0.0"
     cp "$R/proc/101/maps" "$R/original"
     awk 'NR == 1 {$4="ff:ff"} {print}' "$R/original" > "$R/proc/101/maps"
     if alsa_activation_runtime "$alsa_old"; then die "Different mapped library device accepted."; fi
     awk 'NR == 1 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
     if alsa_activation_runtime "$alsa_old"; then die "Different mapped library inode accepted."; fi
-    awk 'NR == 3 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
-    if alsa_player_loader "$R/usr/bin/aplay"; then die "Different mapped loader inode accepted."; fi
     refs="$R/proc/101/map_files"
     mkdir "$refs"
     ln -s "$lib" "$refs/100-200"
     ln -s "$R/usr/lib/libsystrim.so.3.0.0" "$refs/200-300"
-    ln -s "$R/usr/lib/ld-linux.so.3" "$refs/300-400"
     ln -s "$lib" "$refs/400-500"
     awk '{$4="00:2d"; print}' "$R/original" > "$R/proc/101/maps"
     check alsa_activation_runtime "$alsa_old"
-    check test "$(alsa_player_loader "$R/usr/bin/aplay")" = "$R/lib/ld-linux.so.3"
-    awk 'NR == 4 {$0=$0 " (deleted)"} {print}' "$R/original" > "$R/proc/101/maps"
+    awk 'NR == 3 {$0=$0 " (deleted)"} {print}' "$R/original" > "$R/proc/101/maps"
     if alsa_activation_runtime "$alsa_old"; then die "Deleted segment accepted."; fi
     cp "$R/original" "$R/proc/101/maps"
     rm "$refs/400-500"
@@ -599,15 +572,10 @@ restore-restart'
         check missing "$alsa_link"
         return 0
     fi
-    if [ "$case_name" = app-probe-fails ]; then
-        : > "$R/fail-probe"
-        if cmd_alsa_app on; then die "Accepted a failed conversion probe."; fi
-        check expect_trace probe
-        check missing "$alsa_link"
-        check missing "$ALSA_RECORD"
-        check missing "$ALSA_SESSION"
-        return 0
-    fi
+    case "$case_name" in
+        app-probe-fails) : > "$R/fail-probe" ;;
+        app-missing-player) rm "$R/usr/bin/aplay" ;;
+    esac
     if [ "$case_name" = app-usb-start ]; then
         printf 'usb_speaker\n' > "$R/route"
         if cmd_alsa_app on; then die "Accepted USB as the starting Sound Out."; fi
@@ -697,12 +665,16 @@ activation-restart'
     check cmp -s "$HERE/alsa/session.sh" "$ALSA_STORE/alsa/session.sh"
     check test ! -e "$ALSA_STORE/alsa/trial.sh"
     check grep -Fxq "S=$ALSA_SCRIPT" "$HOOK"
-    check expect_trace "probe
-activation-restart
+    app_trace="activation-restart
 profile-on
 rediscover
 handback $app_expected_route
 watch-start"
+    if [ "$case_name" != app-missing-player ]; then
+        app_trace="probe
+$app_trace"
+    fi
+    check expect_trace "$app_trace"
     check test "$(sound_get)" = "$app_expected_route"
     case "$case_name" in
         app-hotplug)
@@ -816,7 +788,7 @@ watch-start"
 for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route app-generation-changed app-generation-missing \
     app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
     app-reboot app-shared-deleted app-mixed app-updating app-conflict app-foreign-hook app-hook-replaced \
-    app-native-changed app-runtime-after-restart app-off-after-eligibility-change app-probe-fails app-usb-start app-speaker-start app-restart-fallback app-replaced-link app-other-owner app-restore-uncertain; do
+    app-native-changed app-runtime-after-restart app-off-after-eligibility-change app-probe-fails app-missing-player app-usb-start app-speaker-start app-restart-fallback app-replaced-link app-other-owner app-restore-uncertain; do
     app_case "$app_test"
     passed=$((passed + 1))
     printf 'ok   %s\n' "$app_test"

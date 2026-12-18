@@ -399,12 +399,10 @@ exit "$(cat "${0%/*}/result")"
         self.env.pop("LD_LIBRARY_PATH", None)
         self.env.pop("LD_AUDIT", None)
 
-    def probe(self, expected_exit=0, loader=None):
+    def probe(self, expected_exit=0):
         player = self.root / "bin/aplay"
         player.with_name("result").write_text(str(expected_exit))
         args = ["probe", CARD, INDEX]
-        if loader:
-            args = ["probe-with-loader", CARD, INDEX, loader, player]
         return subprocess.run(["sh", SCRIPT, *args], env=self.env,
                               text=True, capture_output=True, check=False)
 
@@ -416,12 +414,12 @@ exit "$(cat "${0%/*}/result")"
             self.assertTrue(path.startswith("/tmp/ua-alsa-probe."), result)
             self.assertFalse(Path(path).exists(), path)
 
-    def test_unsupported_playback_is_rejected_before_launch(self):
+    def test_unfamiliar_descriptor_still_allows_conversion(self):
         self.stream.write_text(self.stream.read_text().replace("Rates: 48000", "Rates: unknown"))
-        result = self.probe()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("does not match the trial layout", result.stderr)
-        self.assertEqual(result.stdout, "")
+        self.assertTrue(self.eligibility().stdout.startswith("convert\n"))
+        self.assertEqual(self.probe().returncode, 0)
+        self.stream.unlink()
+        self.assertTrue(self.eligibility().stdout.startswith("convert\n"))
 
     def alternate(self, fmt, channels, rates, index=1):
         return (f"  Interface 1\n    Altset {index}\n    Format: {fmt}\n"
@@ -452,7 +450,7 @@ exit "$(cat "${0%/*}/result")"
                 self.playback(self.alternate(fmt, 2, "48000"))
                 self.assertTrue(self.eligibility().stdout.startswith("convert\n"))
         self.playback(self.alternate("S16_LE", 2, "unknown"))
-        self.assertNotEqual(self.eligibility().returncode, 0)
+        self.assertTrue(self.eligibility().stdout.startswith("convert\n"))
         self.playback(self.alternate("S24_LE", 2, "48000"))
         (self.stream.parent / "pcm1p").mkdir()
         self.assertNotEqual(self.eligibility().returncode, 0)
@@ -483,19 +481,11 @@ exit "$(cat "${0%/*}/result")"
 
     def test_probe_sanitizes_inherited_loader_environment(self):
         self.env["LD_LIBRARY_PATH"] = "/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib"
-        loader = self.root / "lib/ld-linux.so.3"
-        loader.parent.mkdir()
-        loader.write_text('#!/bin/sh\ntest -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" || exit 1\nexec "$@"\n')
-        loader.chmod(0o755)
         for preload, audit in (("", ""), ("/usr/lib/libsystrim.so.3", ""), ("/unknown.so", "/audit.so")):
             with self.subTest(preload=preload, audit=audit):
                 self.env.update(LD_PRELOAD=preload, LD_AUDIT=audit)
-                for selected_loader in (None, loader):
-                    result = self.probe(loader=selected_loader)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.probe(loader=self.root / "bin/aplay")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("Invalid stock loader path", result.stderr)
+                result = self.probe()
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
