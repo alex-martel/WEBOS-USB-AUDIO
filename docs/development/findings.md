@@ -1,5 +1,11 @@
 # ALSA compatibility findings and decisions
 
+## Phase 6A offline integration
+
+The package carries the production session and ALSA configuration scripts.  A private recovery record and four shell/helper files are staged together outside the legacy shared directory.  The record keeps the app owner and a non-USB handback fallback when legacy state disappears.  The existing startup hook uses the recovery copy for cleanup after a verified reboot.  An older incompatible shared copy blocks new activation, and a pending recovery record blocks the app's installer.  If external cleanup deletes the hook, the recovery copy still provides explicit Off.  Same-boot ambiguous restarts still need owner review.
+
+Podman coverage includes 136 app regressions on each of BusyBox, dash and Bash, 51 lifecycle cases, and 19 configuration cases with real libasound 1.2.14.  The lifecycle cases use mocked LG and systemd transitions.  They cover mixed versions, an in-progress update, missing shared files after external removal, and reconciliation from the durable copy.  The packaged lifecycle is pending owner-run C3 validation.  The latest hardware checkpoint below still applies to the development checkout.
+
 ## TV evidence
 
 The owner and independent reviewer ran an earlier manual ALSA feasibility experiment on an LG OLED65C3PUA, firmware 43.21.96, webOS 26 (11.2.0-3711), ALSA 1.2.11, with Hearth, an SC9S over eARC and a SteelSeries Arctis Nova 7P USB dongle.

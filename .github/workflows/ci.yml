@@ -104,6 +104,7 @@ jobs:
       - name: Release signatures and the update check's keys
         run: |
           sh webos-app/build.sh --no-package
+          test "$(ls webos-app/dist/assets/alsa)" = "$(printf 'compat.sh\nsession.sh\n')"
           node tests/check-signing.js .cache/tweetnacl-1.0.3-nacl-fast.min.js
       - name: Build the IPK and manifest
         run: |

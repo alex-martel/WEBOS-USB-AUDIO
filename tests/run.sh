@@ -1672,6 +1672,48 @@ test_alsa_app_command_guards() {
     check "Sound Out untouched" is "$(sound)" tv_speaker_external_arc
 }
 
+test_alsa_packaged_recovery() {
+    alsa_profile_fixture
+    alsa_profile_mount bound
+    _store="$UA_ROOT/var/lib/webosbrew/usb-audio-alsa"
+    mkdir -m 700 "$_store"
+    mkdir "$_store/alsa" "$UA_ROOT/home" "$UA_ROOT/home/root"
+    cp "$ROOT/usb-audio.sh" "$ROOT/ua.js" "$_store/"
+    cp "$ROOT/alsa/session.sh" "$ROOT/alsa/compat.sh" "$_store/alsa/"
+    printf '%s %s native org.ohmybahgosh.usbaudio tv_speaker_external_arc\n' \
+        "$profile_nonce" "$profile_boot" > "$_store/record"
+    chmod 600 "$_store/record"
+    ln -s "$UA_ROOT/tmp/ua-alsa/session/override.$profile_nonce.conf" "$UA_ROOT/home/root/.asoundrc"
+    printf '%s\n' 'S=/var/lib/webosbrew/usb-audio-alsa/usb-audio.sh' > "$(HOOK)"
+    app_install
+    release 9.9.9
+    run update-check
+    check "signed update is available" has '"newer":true'
+    run_app update-install
+    check "installed app requires Off before updating" has 'alsa-off-required'
+    run_app update-run
+    check "detached update also stops with pending recovery" is "$RC" 1
+    check "detached update reports Off requirement" eval "upd_state | grep -q alsa-off-required"
+    check "installer was never called" not_called "hbchannel.service/install"
+    printf 'true\n' > "$UA_ROOT/.sp-state"
+    # A legacy peer replaced the shared script, then last-owner cleanup
+    # removed the whole shared tree. The installed app was also removed.
+    printf 'VERSION="1.3.0"\n' > "$(DATA)/usb-audio.sh"
+    rm -r "$(DATA)" "$UA_ROOT$APPD/org.ohmybahgosh.usbaudio"
+    OUT=$($SH "$_store/usb-audio.sh" apply 2>&1); RC=$?
+    check "same boot leaves the record for explicit Off" has 'needs explicit Off'
+    check "same boot preserves the link" test -L "$UA_ROOT/home/root/.asoundrc"
+    printf '00000000-0000-0000-0000-000000000002\n' > "$UA_ROOT/proc/sys/kernel/random/boot_id"
+    OUT=$($SH "$_store/usb-audio.sh" apply 2>&1); RC=$?
+    check "pinned recovery copy reconciles after reboot" is "$RC" 0
+    check "owned dangling link removed" test ! -L "$UA_ROOT/home/root/.asoundrc"
+    check "owned hook removed" test ! -e "$(HOOK)"
+    check "pinned copy removed after recovery" test ! -e "$_store"
+    check "native flag and mounts restored" sp_off_now
+    check "no mounts remain" no_mounts
+    check "deliberate Sound Out retained" is "$(sound)" tv_speaker_external_arc
+}
+
 alsa_playback_fixture() {
     setup26
     plug
@@ -2011,6 +2053,7 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
 done
 t alsa_session_guards_native_and_copy test_alsa_session_guards_native_and_copy
 t alsa_app_command_guards test_alsa_app_command_guards
+t alsa_packaged_recovery test_alsa_packaged_recovery
 t alsa_native_passthrough test_alsa_native_passthrough
 t alsa_ambiguous_playback test_alsa_ambiguous_playback
 t usb_playback_with_capture_only test_usb_playback_with_capture_only

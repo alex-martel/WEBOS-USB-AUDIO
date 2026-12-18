@@ -30,6 +30,8 @@ The packaged app never writes a system partition, changes LG's own files, restar
 
 The owner-run [manual session](alsa/README.md) additionally reads the stock ALSA master, systemd unit properties, matching process and USB endpoint metadata and PCM state.  With explicit paired restart consent, it uses a private directory under `/tmp/ua-alsa` for its stable lock and per-session files, and creates a no-clobber symlink at `/home/root/.asoundrc`.  It requests one checked stock audiooutputd restart for activation and one for restoration, including LG's audiod dependency.  It uses the existing RAM native switch, one initial targeted USB interface rediscovery, and the existing volume-limited handback when USB remains selected.  ALSA applies the matching playback rule for the authorized invocation across reconnects while LG handles Sound Out.  Restoration disarms conversion and removes the owned link.  Legacy ALSA recovery state under `/run` is left for owner review.  Service overrides, manager reloads, firmware files, update and root protections, and other apps' settings are outside this experiment.
 
+Explicit activation also keeps a private root-owned recovery record and shell copy under `/var/lib/webosbrew/usb-audio-alsa`, outside shared app cleanup.  The existing startup hook can use this copy to reconcile owned state after a verified reboot.  Off removes the recovery files after restoring stock audio.  The app's signed updater requires Off before starting an install while recovery is pending.
+
 ## Network
 
 The only network request is the update check, and only when the app is open or you ask: GitHub's latest release of this repository.

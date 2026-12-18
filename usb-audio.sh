@@ -119,11 +119,17 @@ KEEP_BACKUPS="${UA_KEEP_BACKUPS:-3}"
 HOOK="$R/var/lib/webosbrew/init.d/50-usb-audio"
 # Per-start files, in RAM, in a folder only root can write
 RUN="$R/tmp/usb-audio"
-# Keep manual ALSA state outside the app's removable runtime directory.
+# Keep ALSA recovery outside the shared directories legacy scripts remove.
 ALSA_RUNTIME="$R/tmp/ua-alsa"
 ALSA_SESSION="$ALSA_RUNTIME/session"
 ALSA_LEGACY_SESSION="$R/run/ua-alsa-session"
-ALSA_RECORD="$DATA/alsa-compat"
+ALSA_STORE="$R/var/lib/webosbrew/usb-audio-alsa"
+ALSA_SCRIPT=/var/lib/webosbrew/usb-audio-alsa/usb-audio.sh
+ALSA_OLD_RECORD="$DATA/alsa-compat"
+ALSA_RECORD="$ALSA_STORE/record"
+if [ ! -e "$ALSA_RECORD" ] && [ ! -L "$ALSA_RECORD" ]; then
+    if [ -e "$ALSA_OLD_RECORD" ] || [ -L "$ALSA_OLD_RECORD" ]; then ALSA_RECORD=$ALSA_OLD_RECORD; fi
+fi
 # Updating this app: the last check, the install's state and log
 UPD="$RUN/self-update"
 RELEASES="${UA_RELEASE_BASE:-https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/releases}"
@@ -673,7 +679,10 @@ why() {
 # ------------------------------------------------------------- owners
 
 owners() { grep -v '^$' "$OWNERS" 2>/dev/null; }
-alsa_recovery_pending() { [ -e "$ALSA_RECORD" ] || [ -L "$ALSA_RECORD" ]; }
+alsa_recovery_pending() {
+    [ -e "$ALSA_STORE/record" ] || [ -L "$ALSA_STORE/record" ] ||
+        [ -e "$ALSA_OLD_RECORD" ] || [ -L "$ALSA_OLD_RECORD" ]
+}
 alsa_load() {
     [ -f "$HERE/alsa/session.sh" ] && [ -f "$HERE/alsa/compat.sh" ] || return 1
     # shellcheck source=alsa/session.sh
@@ -733,13 +742,15 @@ hook_install() {
         cp "$HELPER" "$DATA/ua.js.new" && mv -f "$DATA/ua.js.new" "$DATA/ua.js" || return 1
         copier_copy "$COPIER"
     fi
+    hook_write /var/lib/webosbrew/usb-audio/usb-audio.sh /var/lib/webosbrew/usb-audio/boot.log
+}
+hook_write() {
     mkdir -p "${HOOK%/*}" || return 1
     cat > "$HOOK.new" <<EOF
 #!/bin/sh
-# Added by USB Audio (or TiviBro): turns on LG's USB sound output at every start.
-# Turn it off in the app, or: sh /var/lib/webosbrew/usb-audio/usb-audio.sh off
-S=/var/lib/webosbrew/usb-audio/usb-audio.sh
-[ -f "\$S" ] && (sh "\$S" apply < /dev/null > /var/lib/webosbrew/usb-audio/boot.log 2>&1 &)
+# USB Audio startup: apply or reconcile the selected backend.
+S=$1
+[ -f "\$S" ] && (sh "\$S" apply < /dev/null > $2 2>&1 &)
 exit 0
 EOF
     chmod 755 "$HOOK.new" && mv -f "$HOOK.new" "$HOOK"
@@ -838,7 +849,7 @@ watch_start() {
     [ -n "${UA_NOWATCH:-}" ] && return 0
     watch_pid >/dev/null && return 0
     secure_run
-    _ws="$DATA/usb-audio.sh"
+    _ws=${1:-"$DATA/usb-audio.sh"}
     [ -f "$_ws" ] || _ws=$SELF
     if command -v setsid >/dev/null 2>&1; then
         setsid sh "$_ws" watch < /dev/null > "$RUN/watch.log" 2>&1 &
@@ -1820,7 +1831,7 @@ lg_handback() {
     if [ "${1:-}" = require-output ] && [ -z "$_cur" ]; then return 1; fi
     if is_usb "$_cur"; then
         _to=$(cat "$PREV" 2>/dev/null)
-        if [ -z "$_to" ] || is_usb "$_to"; then _to=tv_speaker; fi
+        if [ -z "$_to" ] || is_usb "$_to"; then _to=${2:-tv_speaker}; fi
         if ! sound_handback "$_to"; then
             say "Couldn't move the sound off the USB device (to $_to), so nothing was turned off.  Pick another Sound Out and try again."
             return 1
@@ -1868,7 +1879,8 @@ last() {
 # At every start, from the hook: one try, never a loop
 cmd_apply() {
     if alsa_recovery_pending; then
-        say "ALSA compatibility is managed explicitly.  Use status or Off from its checkout."
+        if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] && alsa_load; then cmd_alsa_app reconcile "$WAIT"; return $?; fi
+        say "ALSA compatibility needs explicit Off."
         return 0
     fi
     [ -n "$(owners)" ] || { say "No owners: nothing to do."; return 0; }
@@ -1953,6 +1965,7 @@ upd_state() {
     mv "$UPD/state.json.tmp" "$UPD/state.json"
 }
 upd_get() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$UPD/check.json" 2>/dev/null | awk 'NR == 1'; }
+alsa_update_busy() { grep -Eq '"state":"(starting|installing)"' "$UPD/state.json" 2>/dev/null; }
 
 update_check() {
     _n=$(find_node)
@@ -1987,10 +2000,11 @@ upd_valid() {
 }
 
 update_install() {
+    if alsa_recovery_pending; then die '{"error":"alsa-off-required"}'; fi
     grep -q '"newer":true' "$UPD/check.json" 2>/dev/null || die '{"error":"nothing-newer"}'
     upd_valid || die '{"error":"bad-check"}'
     cp "$SELF" "$UPD/run.sh"
-    upd_state starting "$(upd_get latest)"
+    upd_state starting "$(upd_get latest)" || return 1
     if command -v setsid >/dev/null 2>&1; then
         setsid sh "$UPD/run.sh" update-run < /dev/null > "$UPD/log" 2>&1 &
     else
@@ -2000,9 +2014,11 @@ update_install() {
 }
 
 update_run() {
+    if alsa_recovery_pending; then upd_state failed '' alsa-off-required; return 1; fi
     upd_valid || { upd_state failed '' bad-check; return 1; }
     _u=$(upd_get ipkUrl); _h=$(upd_get sha256); _v=$(upd_get latest)
-    upd_state installing "$_v"
+    upd_state installing "$_v" || return 1
+    if alsa_recovery_pending; then upd_state failed "$_v" alsa-off-required; return 1; fi
     # So the next start doesn't take the replaced folder for an uninstall
     [ -d "$DATA" ] && now > "$DATA/updating.$APP_ID"
     # The Homebrew Channel downloads it, checks the SHA-256 and installs it,
@@ -2220,7 +2236,7 @@ esac
 if [ "${1:-}:${2:-}" = on:--alsa ]; then
     { [ "$#" = 3 ] || [ "$#" = 5 ]; } && [ "${3:-}" = --accept-audio-restarts ] ||
         die "Usage: sh usb-audio.sh on --alsa --accept-audio-restarts [CARD INDEX]"
-    alsa_load || die "ALSA compatibility requires its development checkout."
+    alsa_load || die "This copy does not carry the ALSA compatibility scripts."
     shift 3
     cmd_alsa_app on "$@"
     exit $?
@@ -2228,7 +2244,7 @@ fi
 if [ "${1:-}:${2:-}" = off:--accept-audio-restarts ]; then
     [ "$#" = 2 ] || die "Usage: sh usb-audio.sh off --accept-audio-restarts"
     alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."
-    alsa_load || die "Run recovery from the compatible development checkout."
+    alsa_load || die "Run Off from the ALSA recovery copy or a compatible development checkout."
     cmd_alsa_app off
     exit $?
 fi

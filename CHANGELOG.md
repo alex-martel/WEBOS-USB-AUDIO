@@ -12,6 +12,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - The experimental controller uses a private directory under `/tmp` so changes to `/run` permissions do not block preflight.
 - Added explicit ALSA compatibility enable, status, Off and recovery commands for the reviewed C3 from a development checkout.
 - Explicit ALSA activation discovers the USB playback endpoint, leaves native-compatible playback on the stock path, and lets ALSA negotiate the hardware parameters when conversion is needed.
+- Packaged the explicit ALSA commands and added an independent Off recovery copy.  The app updater requires ALSA compatibility to be off before installing an update.
 
 ## [1.3.0] - 2026-12-15
 

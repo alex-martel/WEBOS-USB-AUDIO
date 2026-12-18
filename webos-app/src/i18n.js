@@ -651,6 +651,7 @@
     var esScript = [
         [/^Restore the experimental ALSA session before changing USB Audio settings\.$/, 'Restaura la sesión experimental de ALSA antes de cambiar los ajustes de USB Audio.'],
         [/^Turn off ALSA compatibility before changing backends\.$/, 'Desactiva la compatibilidad con ALSA antes de cambiar el modo de salida.'],
+        [/^ALSA compatibility needs explicit Off\.$/, 'Desactiva explícitamente la compatibilidad con ALSA.'],
         [/^From the compatible checkout, run off --accept-audio-restarts\.$/, 'Ejecuta off --accept-audio-restarts desde la copia de desarrollo compatible.'],
         [/^ALSA compatibility is managed explicitly\.  Use status or Off from its checkout\.$/, 'La compatibilidad con ALSA se gestiona manualmente.  Usa status u off desde su copia de desarrollo.'],
         [/^ALSA compatibility is inactive or could not be verified\.  Check status and recover it before selecting USB\.$/, 'La compatibilidad con ALSA está inactiva o no se pudo verificar.  Consulta status y recupérala antes de seleccionar USB.'],
@@ -731,6 +732,7 @@
     var ruScript = [
         [/^Restore the experimental ALSA session before changing USB Audio settings\.$/, 'Восстановите исходное состояние после экспериментального сеанса ALSA, прежде чем менять настройки USB Audio.'],
         [/^Turn off ALSA compatibility before changing backends\.$/, 'Отключите совместимость с ALSA перед сменой режима вывода.'],
+        [/^ALSA compatibility needs explicit Off\.$/, 'Отключите совместимость с ALSA вручную.'],
         [/^From the compatible checkout, run off --accept-audio-restarts\.$/, 'Выполните off --accept-audio-restarts из совместимой копии проекта.'],
         [/^ALSA compatibility is managed explicitly\.  Use status or Off from its checkout\.$/, 'Совместимость с ALSA управляется вручную.  Используйте status или off из копии проекта.'],
         [/^ALSA compatibility is inactive or could not be verified\.  Check status and recover it before selecting USB\.$/, 'Совместимость с ALSA отключена или её не удалось проверить.  Проверьте status и восстановите совместимость перед выбором USB.'],

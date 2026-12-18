@@ -484,27 +484,60 @@ alsa_private_file() {
 }
 
 alsa_app_read() {
-    if ! alsa_dir_ok "$DATA" || ! alsa_private_file "$ALSA_RECORD" ||
-        ! read -r app_nonce app_boot app_phase extra < "$ALSA_RECORD"; then return 1; fi
+    if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ]; then
+        if [ -e "$ALSA_OLD_RECORD" ] || [ -L "$ALSA_OLD_RECORD" ]; then return 1; fi
+        [ "$(stat -c '%a' "$ALSA_STORE" 2>/dev/null)" = 700 ] || return 1
+    fi
+    if ! alsa_dir_ok "${ALSA_RECORD%/*}" || ! alsa_private_file "$ALSA_RECORD" ||
+        ! read -r app_nonce app_boot app_phase app_owner app_output extra < "$ALSA_RECORD"; then return 1; fi
     case "$app_nonce" in *[!0-9a-f]*) return 1 ;; esac
     case "$app_boot" in *[!0-9a-f-]*) return 1 ;; esac
+    record="$app_nonce $app_boot $app_phase"
+    if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ]; then
+        case "$app_owner" in ssh|"$APP_ID") ;; *) return 1 ;; esac
+        case "$app_output" in ''|*[!A-Za-z0-9_]*|*usb*) return 1 ;; esac
+        record="$record $app_owner $app_output"
+    else
+        app_owner=ssh app_output=tv_speaker
+    fi
     [ "${#app_nonce}" = 32 ] && [ "${#app_boot}" = 36 ] && [ -z "$extra" ] &&
-        [ "$(cat "$ALSA_RECORD")" = "$app_nonce $app_boot $app_phase" ] || return 1
+        [ "$(cat "$ALSA_RECORD")" = "$record" ] || return 1
     case "$app_phase" in prepared|activating|loaded|native|restoring|restored) ;; *) return 1 ;; esac
     alsa_override="$ALSA_SESSION/override.$app_nonce.conf"
 }
 
 alsa_app_phase() {
-    tmp=$(mktemp "$DATA/.alsa-compat.XXXXXX") || return 1
-    if printf '%s %s %s\n' "$app_nonce" "$app_boot" "$1" > "$tmp"; then
-        if [ -z "$app_phase" ]; then
-            ln -T "$tmp" "$ALSA_RECORD" && app_phase=$1
-        elif alsa_private_file "$ALSA_RECORD"; then
-            mv -f "$tmp" "$ALSA_RECORD" && app_phase=$1
-        fi
+    alsa_private_file "$ALSA_RECORD" || return 1
+    tmp=$(mktemp "${ALSA_RECORD%/*}/.alsa-compat.XXXXXX") || return 1
+    record="$app_nonce $app_boot $1"
+    if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ]; then record="$record $app_owner $app_output"; fi
+    if printf '%s\n' "$record" > "$tmp" && mv -f "$tmp" "$ALSA_RECORD"; then
+        app_phase=$1
     fi
     rm -f "$tmp" && [ "$app_phase" = "$1" ] && sync
 }
+
+alsa_stage_recovery() (
+    shared="$DATA/usb-audio.sh"
+    peer="$APPS/app.tivibro.tv"
+    if [ -e "$shared" ] || [ -L "$shared" ]; then
+        cmp -s "$shared" "$SELF" || die "The shared USB Audio script is incompatible with ALSA recovery."
+    fi
+    if [ -e "$peer" ] || [ -L "$peer" ]; then
+        cmp -s "$peer/assets/usb-audio.sh" "$SELF" || die "The installed TiviBro script is incompatible with ALSA recovery."
+    fi
+    alsa_dir_ok "${ALSA_STORE%/*}" || return 1
+    [ ! -e "$ALSA_STORE" ] && [ ! -L "$ALSA_STORE" ] || die "Review the existing ALSA recovery directory."
+    staging=$(mktemp -d "$ALSA_STORE.new.XXXXXX") || return 1
+    if mkdir "$staging/alsa" && cp "$SELF" "$HELPER" "$staging/" &&
+        cp "$HERE/alsa/session.sh" "$alsa_compat" "$staging/alsa/" &&
+        printf '%s\n' "$app_nonce $app_boot prepared $app_owner $app_output" > "$staging/record"; then
+        if mv -T "$staging" "$ALSA_STORE"; then return 0; fi
+    fi
+    rm -f "$staging/record" "$staging/alsa/session.sh" "$staging/alsa/compat.sh" "$staging/usb-audio.sh" "$staging/ua.js"
+    rmdir "$staging/alsa" "$staging" 2>/dev/null
+    return 1
+)
 
 alsa_boot_id() {
     read -r boot < "$R/proc/sys/kernel/random/boot_id" || return 1
@@ -519,6 +552,7 @@ EOF_C3
 }
 
 alsa_app_shared_files() {
+    if [ -e "$DATA" ] || [ -L "$DATA" ]; then alsa_dir_ok "$DATA" || return 1; fi
     for file in "$OWNERS" "$ADDED" "$PREV"; do
         if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; } ||
             [ -e "$file.new" ] || [ -L "$file.new" ]; then return 1; fi
@@ -559,7 +593,7 @@ alsa_app_select() {
     if [ "${selected%%'
 '*}" = native ]; then
         [ "$(alsa_endpoint)" = "$selected" ] || die "The USB endpoint changed before native selection."
-        cmd_on ssh lg
+        cmd_on "$app_owner" lg
         return
     fi
     alsa_lock
@@ -573,15 +607,20 @@ alsa_app_on() {
         die "Existing systemprofile mounts could not be established as ours."
     alsa_c3_digest || die "The reviewed C3 configuration is unavailable."
     alsa_check_start "$1" "$2" "$alsa_digest"
-    if [ -e "$DATA" ] || [ -L "$DATA" ]; then alsa_dir_ok "$DATA" || die "The shared data directory is unsafe."; fi
     alsa_app_shared_files || die "Unrecognized shared USB Audio files."
     if [ -e "$ADDED" ] || [ -L "$ADDED" ]; then die "Restore the previous USB Audio state first."; fi
+    if [ -e "$HOOK" ] || [ -L "$HOOK" ] || [ -e "$HOOK.new" ] || [ -L "$HOOK.new" ]; then
+        die "Review the existing USB Audio startup hook before enabling ALSA compatibility."
+    fi
     secure_data || die "Could not open shared USB Audio data."
     note_prev && [ "$(cat "$PREV")" = "$alsa_previous" ] || die "Could not remember the starting Sound Out."
     app_nonce=$(alsa_nonce) || die "Could not identify this ALSA session."
     app_boot=$(alsa_boot_id) || die "Could not identify this boot."
-    app_phase=''
-    alsa_app_phase prepared || die "Could not save ALSA link ownership."
+    app_output=$alsa_previous
+    if ! alsa_stage_recovery || ! sync; then die "Could not save the ALSA recovery copy and ownership."; fi
+    app_phase=prepared
+    if alsa_update_busy; then die "An app update is in progress.  Recover with explicit Off once it finishes."; fi
+    hook_write "$ALSA_SCRIPT" "${ALSA_SCRIPT%/*}/boot.log" || die "Could not install the recovery startup hook."
     alsa_override="$ALSA_SESSION/override.$app_nonce.conf"
     mkdir "$ALSA_SESSION" || die "Could not create the private ALSA session."
     trap alsa_app_start_failed EXIT
@@ -592,7 +631,7 @@ alsa_app_on() {
     alsa_app_phase loaded || die "Could not save the verified activation restart."
     alsa_authorize_active
     alsa_app_phase native || die "Could not record native USB ownership."
-    if ! write_file "$ADDED" 1 || ! owner_add ssh || ! sp_on "$SP_SRC-$app_nonce"; then
+    if ! write_file "$ADDED" 1 || ! owner_add "$app_owner" || ! sp_on "$SP_SRC-$app_nonce"; then
         die "Could not enable native USB for the compatibility owner."
     fi
     alsa_discover_active
@@ -602,7 +641,7 @@ alsa_app_on() {
     write_file "$ALSA_SESSION/armed" "$alsa_card $alsa_invocation $alsa_pair_invocation $alsa_negotiation" ||
         die "Could not record the active ALSA gate."
     trap - EXIT HUP INT TERM
-    watch_start 9>&-
+    watch_start "$ALSA_STORE/usb-audio.sh" 9>&-
     say "Native USB with ALSA compatibility is armed."
 }
 
@@ -617,7 +656,7 @@ alsa_app_status() {
     if [ "$(alsa_boot_id 2>/dev/null)" != "$app_boot" ]; then say "recovery-needed Boot changed or could not be verified."; return; fi
     if [ "$app_phase" != native ] || ! alsa_runtime_ok || ! alsa_app_files ||
         ! alsa_owned_link "$alsa_override" ||
-        [ ! -f "$alsa_override" ] || [ ! -f "$ALSA_SESSION/armed" ] || [ "$(owners)" != ssh ] ||
+        [ ! -f "$alsa_override" ] || [ ! -f "$ALSA_SESSION/armed" ] || [ "$(owners)" != "$app_owner" ] ||
         ! read -r card expected_output expected_pair negotiation extra < "$ALSA_SESSION/armed" ||
         [ -n "$extra" ] || ! alsa_valid_invocation "$expected_pair" ||
         ! gate=$(sh "$alsa_compat" authorize "$expected_output" "$card" "${negotiation:-fixed}" 2>/dev/null) ||
@@ -659,17 +698,19 @@ alsa_app_off() {
         rm "$alsa_link" || die "Could not remove the owned ALSA link."
     fi
     alsa_app_shared_files || die "Unrecognized shared USB Audio files.  Leave them in place for review."
-    other_owners=$(owners | awk '$0 != "ssh"')
+    other_owners=$(owners | awk -v owner="$app_owner" '$0 != owner')
     profile_src="$SP_SRC-$app_nonce"
+    restore_profile=''
     if [ -n "$other_owners" ]; then
         awk -v s="$profile_src" '$1 == s {found=1} END {exit found}' "$MOUNTS" ||
             die "Another USB Audio owner is present and profile mount cleanup could not be verified."
     else
         layout=$(sp_mount_layout "$profile_src") || die "Unexpected systemprofile mounts.  Leave them in place for review."
-        if [ -f "$ADDED" ]; then
+        if [ -f "$ADDED" ] || { [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] && { [ "$layout" != clear ] || [ "$app_phase" = native ]; }; }; then
+            restore_profile=1
             [ "$MODE" = profile ] || die "Could not verify the native USB switch for restoration."
             watch_stop
-            if ! lg_handback require-output || ! sp_off "$profile_src"; then die "Native USB restoration is incomplete."; fi
+            if ! lg_handback require-output "$app_output" || ! sp_off "$profile_src"; then die "Native USB restoration is incomplete."; fi
         elif [ "$layout" != clear ]; then
             die "Native USB mount ownership could not be verified."
         fi
@@ -690,8 +731,8 @@ alsa_app_off() {
             alsa_app_phase restored || die "Could not save the verified restoration restart."
             ;;
     esac
-    if [ -z "$other_owners" ] && [ -f "$ADDED" ]; then
-        lg_handback require-output || die "Could not verify stock Sound Out after restoration."
+    if [ -n "$restore_profile" ]; then
+        lg_handback require-output "$app_output" || die "Could not verify stock Sound Out after restoration."
     fi
     if [ -z "$other_owners" ]; then
         if [ "$(sp_mount_layout "$profile_src")" != clear ] || ! sp_live || [ -n "$LIVE" ]; then
@@ -704,9 +745,18 @@ alsa_app_off() {
             die "Could not finish removing owned ALSA runtime files."
         fi
     fi
-    owner_del ssh || die "Could not release the ALSA compatibility owner."
+    owner_del "$app_owner" || die "Could not release the ALSA compatibility owner."
     if [ -z "$other_owners" ]; then rm -f "$ADDED" || die "Could not clear native USB ownership."; fi
+    if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] &&
+        [ ! -L "$HOOK" ] && grep -Fxq "S=$ALSA_SCRIPT" "$HOOK" 2>/dev/null; then
+        hook_remove || die "Could not clear the owned ALSA startup hook."
+    fi
     if ! sync || ! rm "$ALSA_RECORD"; then die "Could not clear ALSA recovery state."; fi
+    if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ]; then
+        rm -f "$ALSA_STORE/usb-audio.sh" "$ALSA_STORE/ua.js" "$ALSA_STORE/boot.log" \
+            "$ALSA_STORE/alsa/session.sh" "$ALSA_STORE/alsa/compat.sh"
+        rmdir "$ALSA_STORE/alsa" "$ALSA_STORE" 2>/dev/null || :
+    fi
     say "Native USB with ALSA compatibility is off."
 }
 
@@ -715,11 +765,21 @@ cmd_alsa_app() (
     umask 077
     if alsa_legacy_present; then die "Restore the legacy experimental session first."; fi
     case "$1" in
-        on) shift; alsa_app_select "$@" ;;
-        off)
+        on)
+            app_owner=$(default_owner)
+            if alsa_update_busy; then die "Wait for the app update to finish."; fi
+            shift
+            alsa_app_select "$@" ;;
+        off|reconcile)
             alsa_lock
             alsa_bound_luna
             alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."
+            if [ "$1" = reconcile ]; then
+                alsa_app_read || die "Invalid ALSA ownership record."
+                boot=$(alsa_boot_id) || return 1
+                if [ "$boot" = "$app_boot" ]; then say "ALSA compatibility needs explicit Off on this boot."; return 0; fi
+                configd_up "${2:-0}" || die "systemprofile did not answer.  Run explicit Off after startup."
+            fi
             alsa_app_off
             ;;
     esac
