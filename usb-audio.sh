@@ -264,12 +264,16 @@ sp_rescan() {
     ok_answer "$(printf '%s' "$_rescan" | tr -d ' \t\r\n')"
 }
 
-# The nonce names the tmpfs. A propagated bind must also refer to the
-# same filesystem root and shared peer group at a profile mountpoint.
+# The nonce names the tmpfs. Propagated mounts must also refer to the
+# same filesystem root and shared peer group at a RAM or profile path.
 sp_mount_layout() {
     [ ! -L "$RUN" ] && [ ! -L "$SP_RAM" ] && [ ! -L "$SP_DIR" ] || return 1
     awk -v source="$1" -v ram="$SP_RAM" -v bind="$SP_DIR" \
-        -v suffix="${SP_DIR#"$R"}" -v paths="${2:-}" '
+        -v ram_suffix="${SP_RAM#"$R"}" -v bind_suffix="${SP_DIR#"$R"}" -v paths="${2:-}" '
+        function ends_with(path, suffix) {
+            return length(path) >= length(suffix) &&
+                   substr(path, length(path)-length(suffix)+1) == suffix
+        }
         {
             path=$5
             mounts[path]++
@@ -287,7 +291,7 @@ sp_mount_layout() {
             if ($(i+1) != "tmpfs" || $4 != "/" || $3 !~ /^[0-9]+:[0-9]+$/ ||
                 path !~ /^\// || index(path, "\\")) bad=1
             if (path != ram && path != bind) {
-                if (substr(path, length(path)-length(suffix)+1) != suffix || !group) bad=1
+                if ((!ends_with(path, ram_suffix) && !ends_with(path, bind_suffix)) || !group) bad=1
             }
             if (n++ && (device != $3 || peer != group)) bad=1
             device=$3

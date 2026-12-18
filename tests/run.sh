@@ -1827,7 +1827,13 @@ test_alsa_profile_activation_conflict() {
 
 test_alsa_profile_partial() {
     alsa_profile_fixture
+    cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
     alsa_profile_mount "$1"
+    if [ "$1" = ram ]; then
+        check "15 propagated RAM aliases are present before binding" is "$(grep -c "usb-audio-profile-$profile_nonce" "$UA_ROOT/proc/self/mountinfo")" 16
+        run_profile_helper sp_mount_layout "usb-audio-profile-$profile_nonce"
+        check "recognizes the RAM-only stage" is "$OUT" ram
+    fi
     run off --accept-audio-restarts
     check "clears the owned mount even when LIVE is already off" no_mounts
     check "rescans stock profile" called debug/rescan
