@@ -7,7 +7,6 @@ alsa_link="$alsa_home/.asoundrc"
 alsa_stock="$R/usr/share/alsa/alsa.conf"
 alsa_exe="$R/usr/sbin/audiooutputd"
 alsa_preload=/usr/lib/libsystrim.so.3
-alsa_bsp_paths=/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib
 alsa_unit=audiooutputd.service
 alsa_compat="$HERE/alsa/compat.sh"
 
@@ -101,42 +100,30 @@ alsa_player_loader() (
     printf '%s\n' "$loader_path"
 )
 
-# Check both sides of the one observed restart dependency.
+# Check both sides of the restart dependency, including commands the
+# loaded units would run even if their current executables are stock.
 alsa_scope() (
     for unit in "$alsa_unit" audiod.service; do
-        fields=$(alsa_ctl show "$unit" --all -p FragmentPath -p DropInPaths -p NeedDaemonReload \
+        fields=$(alsa_ctl show "$unit" --all -p DropInPaths -p NeedDaemonReload -p Transient \
             -p RequiredBy -p Requires -p BoundBy -p ConsistsOf -p PropagatesStopTo \
-            -p ExecStartPre -p ExecStartPost -p ExecStop -p ExecStopPost \
-            -p Environment -p ExecStart) || return 1
-        case "$(printf '%s\n' "$fields" | sed -n 's/^FragmentPath=//p')" in
-            "/lib/systemd/system/$unit"|"/usr/lib/systemd/system/$unit"|"/etc/systemd/system/$unit") ;;
-            *) return 1 ;;
-        esac
-        for field in DropInPaths= BoundBy= ConsistsOf= PropagatesStopTo= NeedDaemonReload=no; do
-            printf '%s\n' "$fields" | grep -Fxq "$field" || return 1
-        done
-        if printf '%s\n' "$fields" | grep -qE '^(ExecStartPre|ExecStartPost|ExecStop|ExecStopPost)=.+'; then
-            return 1
-        fi
-        if [ "$unit" = "$alsa_unit" ]; then
-            printf '%s\n' "$fields" | grep -Fxq RequiredBy=audiod.service || return 1
-            case "$(printf '%s\n' "$fields" | grep '^Environment=')" in
-                'Environment='|"Environment=LD_PRELOAD=$alsa_preload") ;;
-                *) return 1 ;;
-            esac
-            expected='path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd'
-        else
-            printf '%s\n' "$fields" | grep -qx RequiredBy= || return 1
-            printf '%s\n' "$fields" | sed -n 's/^Requires=//p' |
-                awk '{ for (i=1; i<=NF; i++) if ($i=="audiooutputd.service") found=1 } END {exit !found}' || return 1
-            expected='path=/usr/sbin/audiod ; argv[]=/usr/sbin/audiod -d'
-        fi
-        command_line=$(printf '%s\n' "$fields" | sed -n 's/^ExecStart=//p')
-        case "$command_line" in
-            *'}'*'{ '*) return 1 ;;
-            "{ $expected ; ignore_errors=no ; "*' ; status='*' }') ;;
-            *) return 1 ;;
-        esac
+            -p ExecStartPre -p ExecStartPost -p ExecStop -p ExecStopPost -p Environment -p ExecStart) || return 1
+        name=${unit%.service}
+        printf '%s\n' "$fields" | awk -F= -v name="$name" -v preload="$alsa_preload" '
+            { value[$1] = substr($0, length($1) + 2) }
+            END {
+                if (!("DropInPaths" in value) || !("BoundBy" in value) ||
+                    !("ConsistsOf" in value) || !("PropagatesStopTo" in value) || !("RequiredBy" in value) ||
+                    value["DropInPaths"] != "" || value["NeedDaemonReload"] != "no" ||
+                    value["Transient"] != "no" || value["BoundBy"] != "" || value["ConsistsOf"] != "" ||
+                    value["PropagatesStopTo"] != "" || value["ExecStartPre"] != "" ||
+                    value["ExecStartPost"] != "" || value["ExecStop"] != "" || value["ExecStopPost"] != "") exit 1
+                if (split(value["ExecStart"], command, /[{][[:space:]]*path=/) != 2 ||
+                    command[2] !~ ("^/usr/sbin/" name "[[:space:];]")) exit 1
+                if (name == "audiooutputd")
+                    exit !(value["RequiredBy"] == "audiod.service" &&
+                        (value["Environment"] == "" || value["Environment"] == "LD_PRELOAD=" preload))
+                exit !(value["RequiredBy"] == "" && (" " value["Requires"] " ") ~ / audiooutputd[.]service /)
+            }' || return 1
     done
 )
 
@@ -154,48 +141,78 @@ alsa_service_identity() (
     alsa_valid_invocation "$invocation" && printf '%s %s\n' "$pid" "$invocation"
 )
 
-# Compare systemd's invocation with the actual executable and process
-# environment. Include process start time and the application generation.
+# Compare file identity in the process mount namespace, including the
+# absence of alternative configuration paths.
+alsa_visible() {
+    if [ -e "$1" ]; then [ "$proc/root$1" -ef "$1" ]
+    else [ ! -L "$1" ] && [ ! -e "$proc/root$1" ] && [ ! -L "$proc/root$1" ]; fi
+}
+
+alsa_search_path() (
+    case "$1" in ''|:*|*:|*::*|*[!A-Za-z0-9_./:-]*) return 1 ;; esac
+    IFS=:
+    set -f
+    for entry in $1; do
+        case "$entry" in */../*|*/..|*/./*|*/.|*//*|*/) return 1 ;; esac
+        case "$entry" in
+            /lib|/lib64|/usr/lib|/usr/lib64|/mnt/bsppart/*/lib|/mnt/license/*/lib) ;;
+            *) return 1 ;;
+        esac
+        dir="$R$entry"
+        alsa_visible "$dir" || return 1
+        while [ ! -e "$dir" ] && [ ! -L "$dir" ]; do dir=${dir%/*}; done
+        dir=$(readlink -f "$dir") || return 1
+        case "$dir" in "$R"|"$R/lib"|"$R/lib64"|"$R/usr/lib"|"$R/usr/lib64"|"$R/mnt/bsppart"|"$R/mnt/bsppart/"*|"$R/mnt/license"|"$R/mnt/license/"*|"$R/mnt") ;; *) return 1 ;; esac
+        while [ "$dir" != "$R" ]; do
+            alsa_dir_ok "$dir" || return 1
+            dir=${dir%/*}
+        done
+    done
+)
+
 alsa_running() (
     identity=$(alsa_service_identity "$alsa_unit") || return 1
+    pair=$(alsa_service_identity audiod.service) || return 1
     pid=${identity% *} invocation=${identity#* }
     proc="$R/proc/$pid"
-    [ "$proc/exe" -ef "$alsa_exe" ] &&
-    awk '$1 == "Uid:" && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 {root=1} END {exit !root}' "$proc/status" &&
-    [ "$(tr '\000' ' ' < "$proc/cmdline")" = '/usr/sbin/audiooutputd ' ] &&
-    [ "$proc/root$alsa_home" -ef "$alsa_home" ] &&
-    [ "$proc/root$R/tmp" -ef "$R/tmp" ] &&
-    [ "$proc/root$alsa_stock" -ef "$alsa_stock" ] || return 1
-    if [ -d "$ALSA_RUNTIME" ]; then
-        [ "$proc/root$ALSA_RUNTIME" -ef "$ALSA_RUNTIME" ] || return 1
-    fi
-    lib=$(alsa_library) || return 1
-    alsa_map_matches "$proc/maps" libasound.so "$lib" || return 1
-    expected=$(printf '%s\n' HOME=/home/root "INVOCATION_ID=$invocation")
-    environment=$(tr '\000' '\n' < "$proc/environ" | LC_ALL=C sort |
-        grep -E '^(HOME|INVOCATION_ID|LD_[A-Za-z0-9_]+|XDG_CONFIG_HOME|ALSA_[A-Za-z0-9_]+)=')
-    case "$environment" in
-        "$expected"|"$(printf '%s\n' "$expected" "LD_LIBRARY_PATH=$alsa_bsp_paths")") ;;
-        "$(printf '%s\n' "$expected" "LD_PRELOAD=$alsa_preload")"|\
-        "$(printf '%s\n' "$expected" "LD_LIBRARY_PATH=$alsa_bsp_paths" "LD_PRELOAD=$alsa_preload")")
-            preload=$(readlink -f "$R$alsa_preload") || return 1
-            case "$preload" in "$R/usr/lib"/libsystrim.so.3|"$R/usr/lib"/libsystrim.so.3.*) ;; *) return 1 ;; esac
-            alsa_map_matches "$proc/maps" libsystrim.so "$preload" || return 1
-            ;;
-        *) return 1 ;;
-    esac
-    start=$(sed 's/.*) //' "$proc/stat" | awk '{print $20}') || return 1
-    snapshot_generation=none
-    if [ -e "$ALSA_RUNTIME/generation" ] || [ -L "$ALSA_RUNTIME/generation" ]; then
-        snapshot_generation=$(alsa_boot_generation) || return 1
-    fi
-    pair=$(alsa_service_identity audiod.service) || return 1
     # shellcheck disable=SC2153 # AUDIOD is the stock path from usb-audio.sh.
-    [ "$R/proc/${pair% *}/exe" -ef "$AUDIOD" ] || return 1
-    [ -n "$start" ] &&
+    [ "$R/proc/${pair% *}/exe" -ef "$AUDIOD" ] && [ "$proc/exe" -ef "$alsa_exe" ] &&
+        awk '$1 == "Uid:" && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 {root=1} END {exit !root}' "$proc/status" ||
+        return 1
+    for path in "$R/tmp" "$ALSA_RUNTIME" "$alsa_home" "$alsa_link" "$alsa_home/.config/alsa" \
+        "$alsa_stock" "$R/etc/asound.conf" "$R/usr/etc/asound.conf" "$R/usr/share/alsa/alsa.conf.d" \
+        "$R/var/lib/alsa/conf.d" "$R/usr/etc/alsa/conf.d" "$R/etc/alsa/conf.d"; do
+        alsa_visible "$path" || return 1
+        case "$path" in */conf.d|*/alsa.conf.d)
+            for include in 50-pulseaudio.conf 99-pulseaudio-default.conf; do
+                alsa_visible "$path/$include" || return 1
+            done ;;
+        esac
+    done
+    lib=$(alsa_library) && alsa_map_matches "$proc/maps" libasound.so "$lib" || return 1
+    environment=$(tr '\000' '\n' < "$proc/environ" | awk -F= -v id="$invocation" -v preload="$alsa_preload" '
+        $1 ~ /^(HOME|INVOCATION_ID|LD_.*|XDG_CONFIG_HOME|ALSA_.*)$/ {
+            if (seen[$1]++) exit 1
+            if ($0 == "HOME=/home/root") home=1
+            else if ($0 == "INVOCATION_ID=" id) invocation=1
+            else if ($0 == "LD_PRELOAD=" preload || $0 ~ /^LD_LIBRARY_PATH=[A-Za-z0-9_.\/:-]+$/) print
+            else exit 1
+        }
+        END { if (!home || !invocation) exit 1 }') || return 1
+    for item in $environment; do
+        case "$item" in
+            LD_LIBRARY_PATH=*) alsa_search_path "${item#*=}" || return 1 ;;
+            LD_PRELOAD=*)
+                preload=$(readlink -f "$R$alsa_preload") || return 1
+                case "$preload" in "$R/usr/lib"/libsystrim.so.3|"$R/usr/lib"/libsystrim.so.3.*) ;; *) return 1 ;; esac
+                alsa_map_matches "$proc/maps" libsystrim.so "$preload" || return 1 ;;
+            *) return 1 ;;
+        esac
+    done
+    generation=$(alsa_boot_generation) || return 1
     [ "$(alsa_service_identity "$alsa_unit")" = "$identity" ] &&
-    [ "$(alsa_service_identity audiod.service)" = "$pair" ] || return 1
-    printf '%s %s %s %s %s\n' "$pid" "$invocation" "$start" "$snapshot_generation" "${pair#* }"
+        [ "$(alsa_service_identity audiod.service)" = "$pair" ] || return 1
+    printf '%s %s %s %s\n' "$pid" "$invocation" "$generation" "${pair#* }"
 )
 
 # Use the manager's clock, and wait out its checked rate limit once.
@@ -371,7 +388,7 @@ alsa_disarm_session() { rm -f "$ALSA_SESSION/gate.new" && alsa_gate disarm; }
 # The leading service can return from restart before the dependent is ready.
 # Poll for a new verified invocation and an active audiod, with one deadline.
 alsa_wait_restart() (
-    read -r _ old_id _ old_boot old_audiod <<EOF_OLD
+    read -r _ old_id old_boot old_audiod <<EOF_OLD
 $1
 EOF_OLD
     n=0
@@ -379,7 +396,7 @@ EOF_OLD
         if output=$(alsa_status_invocation "$alsa_unit") && [ "$output" != "$old_id" ] &&
             pair=$(alsa_status_invocation audiod.service) && [ "$pair" != "$old_audiod" ] &&
             snap=$(alsa_running); then
-            read -r _ new_id _ new_boot new_audiod <<EOF_NEW
+            read -r _ new_id new_boot new_audiod <<EOF_NEW
 $snap
 EOF_NEW
             [ "$old_boot" = "$new_boot" ] || return 1
@@ -469,7 +486,7 @@ alsa_publish() {
 }
 
 alsa_restart_pair() {
-    read -r _ _ _ generation _ <<EOF_GENERATION
+    read -r _ _ generation _ <<EOF_GENERATION
 $1
 EOF_GENERATION
     [ "$generation" = "$(alsa_boot_generation)" ] &&
@@ -477,7 +494,7 @@ EOF_GENERATION
 }
 
 alsa_authorize_active() {
-    read -r _ alsa_invocation _ _ alsa_pair_invocation <<EOF_ACTIVE
+    read -r _ alsa_invocation _ alsa_pair_invocation <<EOF_ACTIVE
 $alsa_active
 EOF_ACTIVE
     if [ "${1:-}" = startup ] && [ "$(alsa_endpoint_key "$alsa_target")" != "$startup_card $startup_usb" ]; then
@@ -527,7 +544,7 @@ alsa_restore_route() {
 # The pair has passed a full inspection at this transition. Check that
 # neither service has been replaced while publishing or rediscovering.
 alsa_invocations_match() (
-    read -r pid invocation _ generation pair <<EOF_SNAPSHOT
+    read -r pid invocation generation pair <<EOF_SNAPSHOT
 $1
 EOF_SNAPSHOT
     [ "$generation" = "$(alsa_boot_generation)" ] &&

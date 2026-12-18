@@ -88,7 +88,7 @@ setup() {
         i=$(cat "$R/invocation")
         pid=$i
         if [ "$pid" = 1 ]; then pid=101; fi
-        printf '%s %032d 123 %s %032d\n' "$pid" "$i" "$(alsa_boot_generation || say none)" "$(cat "$R/pair-invocation")"
+        printf '%s %032d %s %032d\n' "$pid" "$i" "$(alsa_boot_generation || say none)" "$(cat "$R/pair-invocation")"
     }
     alsa_ctl() {
         case "$1" in
@@ -331,11 +331,11 @@ EOF_LOADER
     ln -s "$AUDIOD" "$R/proc/102/exe"
     ln -s / "$R/proc/101/root"
     printf 'Uid:\t0\t0\t0\t0\n' > "$R/proc/101/status"
-    printf '/usr/sbin/audiooutputd\000' > "$R/proc/101/cmdline"
     printf 'INVOCATION_ID=%032d\000HOME=/home/root\000LD_PRELOAD=%s\000LD_LIBRARY_PATH=%s\000' \
         1 /usr/lib/libsystrim.so.3 /mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib > "$R/proc/101/environ"
-    printf '101 (audiooutputd) S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 123\n' > "$R/proc/101/stat"
     printf 'boot\n' > "$R/proc/sys/kernel/random/boot_id"
+    mkdir -p "$R/mnt/bsppart/bsp/lib" "$R/mnt/bsppart/bsp/usr/lib" "$R/mnt/license/usr/lib"
+    alsa_lock
     map_line() {
         python3 -c 'import os, sys
 s = os.stat(sys.argv[1])
@@ -351,14 +351,14 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     alsa_ctl() {
         unit=$2
         case "$3:$4:${5:-}" in
-            --all:-p:FragmentPath)
-                printf 'FragmentPath=%s/%s\n' "${unit_dir:-/etc/systemd/system}" "$unit"
-                printf 'DropInPaths=%s\nNeedDaemonReload=no\nBoundBy=\nConsistsOf=\nPropagatesStopTo=\n' "${drop_in:-}"
+            --all:-p:DropInPaths)
+                printf 'DropInPaths=%s\nNeedDaemonReload=no\nTransient=no\nBoundBy=\nConsistsOf=\nPropagatesStopTo=\n' "${drop_in:-}"
                 printf 'ExecStartPre=%s\n' "${start_pre:-}"
                 printf 'Type=%s\nRestart=%s\n' "${service_type:-simple}" "${restart_policy:-on-failure}"
                 if [ "$unit" = audiod.service ]; then
                     printf 'RequiredBy=\nRequires=%s\n' "${requires:-audiooutputd.service}"
-                    printf 'ExecStart={ path=/usr/sbin/audiod ; argv[]=/usr/sbin/audiod %s ; ignore_errors=no ; pid=102 ; status=0/0 }\n' "${audiod_args:--d}"
+                    printf 'ExecStart={ path=%s ; argv[]=/usr/sbin/audiod %s }%s\n' \
+                        "${audiod_command:-/usr/sbin/audiod}" "${audiod_args:--d}" "${extra_command:-}"
                 else
                     printf 'RequiredBy=%s\nEnvironment=%s\n' "${required_by:-audiod.service}" "${unit_environment-LD_PRELOAD=$alsa_preload}"
                     printf 'ExecStart={ path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd ; ignore_errors=no ; pid=101 ; status=0/0 }\n'
@@ -384,14 +384,14 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     check alsa_scope
     check alsa_quiet
     alsa_old=$(alsa_running)
-    check test "$alsa_old" = "$(printf '101 %032d 123 none %032d' 1 2)"
+    check test "$alsa_old" = "$(printf '101 %032d %s %032d' 1 "$(alsa_boot_generation)" 2)"
     PATH="$R/usr/bin:$PATH"
     timeout() {
         [ -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" ] || return 1
         shift
         "$@"
     }
-    check test "$(LD_LIBRARY_PATH="$alsa_bsp_paths" LD_PRELOAD="$alsa_preload" LD_AUDIT='' \
+    check test "$(LD_LIBRARY_PATH=/mnt/bsppart/bsp/lib LD_PRELOAD="$alsa_preload" LD_AUDIT='' \
         alsa_player_loader "$R/usr/bin/aplay")" = "$R/lib/ld-linux.so.3"
     rm "$R/lib/libasound.so.2.0.0"
     : > "$R/lib/libasound.so.2.0.0"
@@ -423,12 +423,13 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     if alsa_running; then die "Substituted mapped segment fell back to maps."; fi
     rm "$refs/400-500"
     ln -s "$lib" "$refs/400-500"
-    if unit_dir=/run/systemd/system alsa_scope; then die "Unexpected unit directory accepted."; fi
     if drop_in=override.conf alsa_scope; then die "Unit drop-in accepted."; fi
     if start_pre=unexpected alsa_scope; then die "Unexpected unit startup command accepted."; fi
     service_type=notify restart_policy=no unit_environment='' alsa_scope || die "Compatible service properties were rejected."
     if unit_environment=LD_PRELOAD=/tmp/replacement.so alsa_scope; then die "Unexpected preload accepted."; fi
-    if audiod_args=--unknown alsa_scope; then die "Modified audiod command accepted."; fi
+    audiod_args='--different-stock-args' alsa_scope || die "Changed systemd command rendering was rejected."
+    if audiod_command=/bin/sh alsa_scope; then die "Wrapped audiod executable accepted."; fi
+    if extra_command=' { path=/bin/sh ; }' alsa_scope; then die "Multiple service commands accepted."; fi
     if requires=unrelated.service alsa_scope; then die "Missing audiod dependency accepted."; fi
     if required_by='audiod.service unrelated.service' alsa_scope; then die "Unexpected restart dependency accepted."; fi
     interval=250ms burst=2 alsa_quiet || die "An ordinary short restart limit was rejected."
@@ -437,8 +438,17 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     printf 'HOME=/home/root\000INVOCATION_ID=%032d\000' 1 > "$R/proc/101/environ"
     check test "$(alsa_running)" = "$alsa_old"
     cp "$R/env" "$R/proc/101/environ"
-    printf 'LD_LIBRARY_PATH=/unexpected\000' >> "$R/proc/101/environ"
-    if alsa_running; then die "Unexpected library path accepted."; fi
+    printf 'HOME=/home/root\000INVOCATION_ID=%032d\000LD_LIBRARY_PATH=/usr/lib:/mnt/bsppart/bsp/usr/lib\000' \
+        1 > "$R/proc/101/environ"
+    check test "$(alsa_running)" = "$alsa_old"
+    for path in /unexpected /usr/lib: /usr/lib::/lib /mnt/bsppart/bsp/../lib; do
+        printf 'HOME=/home/root\000INVOCATION_ID=%032d\000LD_LIBRARY_PATH=%s\000' 1 "$path" > "$R/proc/101/environ"
+        if alsa_running; then die "Unexpected library path accepted."; fi
+    done
+    chmod 777 "$R/mnt/bsppart/bsp/lib"
+    cp "$R/env" "$R/proc/101/environ"
+    if alsa_running; then die "Writable library path accepted."; fi
+    chmod 755 "$R/mnt/bsppart/bsp/lib"
     tr '\000' '\n' < "$R/env" | sed 's|^LD_PRELOAD=.*|LD_PRELOAD=/tmp/replacement.so|' |
         tr '\n' '\000' > "$R/proc/101/environ"
     if alsa_running; then die "Unexpected audiooutputd preload accepted."; fi
@@ -456,6 +466,13 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     rm "$R/proc/101/root"
     ln -s "$view" "$R/proc/101/root"
     if alsa_running; then die "A different /tmp in the audio service namespace was accepted."; fi
+    rmdir "$view$R/tmp"
+    ln -s "$R/tmp" "$view$R/tmp"
+    ln -s "$R/mnt" "$view$R/mnt"
+    check test "$(alsa_running)" = "$alsa_old"
+    mkdir "$view$R/etc"
+    printf 'different configuration\n' > "$view$R/etc/asound.conf"
+    if alsa_running; then die "A private system configuration was accepted."; fi
 )
 passed=$((passed + 1))
 printf 'ok   stock_runtime\n'
