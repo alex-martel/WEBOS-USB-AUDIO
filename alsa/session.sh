@@ -376,7 +376,9 @@ $1
 EOF_OLD
     n=0
     while [ "$n" -lt 5 ]; do
-        if snap=$(alsa_running); then
+        if output=$(alsa_status_invocation "$alsa_unit") && [ "$output" != "$old_id" ] &&
+            pair=$(alsa_status_invocation audiod.service) && [ "$pair" != "$old_audiod" ] &&
+            snap=$(alsa_running); then
             read -r _ new_id _ new_boot new_audiod <<EOF_NEW
 $snap
 EOF_NEW
@@ -407,7 +409,7 @@ alsa_preflight() {
             ;;
     esac
     alsa_idle_native "${4:-}" || die "Start with native USB and the copier off, no shared users, and the starting Sound Out still selected."
-    alsa_preflight_services "${4:-}" || die "The stock audio service or restart scope could not be verified."
+    alsa_service_ready "${4:-}" || die "The stock audio service or restart scope could not be verified."
     if ! alsa_player=$(command -v aplay) || ! alsa_loader=$(alsa_player_loader "$alsa_player"); then
         die "The stock player could not be verified against the audio service's libasound."
     fi
@@ -415,9 +417,9 @@ alsa_preflight() {
     case "$alsa_target" in convert*) ;; *) die "The endpoint no longer needs playback conversion." ;; esac
 }
 
-alsa_preflight_services() {
+alsa_service_ready() {
     for attempt in 1 2 3; do
-        if alsa_scope && alsa_old=$(alsa_running); then return 0; fi
+        if alsa_old=$(alsa_running); then return 0; fi
         [ "$1" = startup ] && [ "$attempt" -lt 3 ] || return 1
         sleep 1
     done
@@ -430,10 +432,8 @@ alsa_check_start() {
     if ! sh "$alsa_compat" probe-with-loader "$alsa_card" "$alsa_index" "$alsa_loader" "$alsa_player" auto; then
         die "The standalone conversion probe failed."
     fi
-    if ! alsa_quiet || [ "$(alsa_running)" != "$alsa_old" ] ||
-        [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "${4:-}"; then
+    alsa_quiet && alsa_idle_native "${4:-}" && [ "$(alsa_endpoint)" = "$alsa_target" ] ||
         die "The services, configuration, output or endpoint changed during preflight."
-    fi
     alsa_checked_key=$(alsa_endpoint_key "$alsa_target" 2>/dev/null) || alsa_checked_key=''
 }
 
@@ -443,23 +443,29 @@ alsa_nonce() {
     [ "${#nonce}" = 32 ] && printf '%s\n' "$nonce"
 }
 
+# Both transactions verify the final scope and stock paths after waiting.
+alsa_before_restart() {
+    alsa_scope && alsa_stock_matches && alsa_config_clear &&
+        alsa_invocations_match "$alsa_old"
+}
+
 alsa_publish() {
-    if ! alsa_invocations_match "$alsa_old" || ! alsa_scope ||
-        ! alsa_stock_matches || ! alsa_config_clear; then
+    if ! alsa_before_restart; then
         die "The audio services or ALSA configuration changed before publication."
+    fi
+    if [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "$1" ||
+        { [ "$1" = recovery-hook ] && [ "$(sound_get)" != "$alsa_previous" ]; }; then
+        die "The services, configuration, output or endpoint changed during preflight."
     fi
     if ! alsa_gate disarm ||
         ! sh "$alsa_compat" config "$alsa_card" "$ALSA_SESSION/gate.conf" > "$alsa_override" ||
         ! ln -sT "$alsa_override" "$alsa_link"; then
         die "Could not publish the owned ALSA link."
     fi
-    if ! alsa_owned_link "$alsa_override" || [ "$(alsa_endpoint)" != "$alsa_target" ]; then
+    if ! alsa_owned_link "$alsa_override" || [ "$(alsa_endpoint)" != "$alsa_target" ] ||
+        ! alsa_invocations_match "$alsa_old"; then
         die "The audio services or USB endpoint changed before restart."
     fi
-}
-
-alsa_restart_activation() {
-    alsa_active=$(alsa_restart_pair "$alsa_old") || die "Could not verify the activation restart."
 }
 
 alsa_restart_pair() {
@@ -779,9 +785,9 @@ alsa_app_arm() {
     mkdir "$ALSA_SESSION" || die "Could not create the private ALSA session."
     trap alsa_app_start_failed EXIT
     trap 'exit 1' HUP INT TERM
-    alsa_publish
+    alsa_publish "$1"
     alsa_app_phase activating || die "Could not save ALSA restart intent."
-    alsa_restart_activation
+    alsa_active=$(alsa_restart_pair "$alsa_old") || die "Could not verify the activation restart."
     alsa_app_phase loaded || die "Could not save the verified activation restart."
     alsa_authorize_active "$1"
     alsa_app_phase native || die "Could not record native USB ownership."
@@ -975,14 +981,11 @@ alsa_app_off() {
     case "$restart" in
         uncertain) die "An audio restart was interrupted or uncertain.  No retry was sent.  See the recovery notes." ;;
         needed)
-            if ! alsa_c3_digest || ! alsa_stock_matches || ! alsa_config_clear ||
-                ! recovery_from=$(alsa_running) || ! alsa_scope || ! alsa_quiet ||
-                [ "$(alsa_running)" != "$recovery_from" ] || ! alsa_scope ||
-                ! alsa_stock_matches || ! alsa_config_clear; then
+            if ! alsa_c3_digest || ! alsa_service_ready '' || ! alsa_quiet || ! alsa_before_restart; then
                 die "The stock ALSA configuration or restart scope could not be verified."
             fi
             alsa_app_phase restoring || die "Could not save restoration restart intent."
-            if ! alsa_restart_pair "$recovery_from" >/dev/null; then
+            if ! alsa_restart_pair "$alsa_old" >/dev/null; then
                 die "The restoration restart was not verified.  No retry will be sent."
             fi
             alsa_app_phase restored || die "Could not save the verified restoration restart."

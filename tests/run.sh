@@ -2050,6 +2050,11 @@ run_profile_helper() {
 recover_profile() {
     mode
     alsa_load || return 1
+    alsa_service_identity() {
+        if [ "$1" = "$alsa_unit" ]; then
+            if [ -f "$R/.audio-restarted" ]; then say '102 after'; else say '101 before'; fi
+        elif [ -f "$R/.audio-restarted" ]; then say '104 pair-after'; else say '103 pair-before'; fi
+    }
     alsa_c3_digest() { alsa_digest=$(sha256sum "$alsa_stock" | awk '{print $1}'); }
     alsa_scope() { return 0; }
     alsa_quiet() { return 0; }

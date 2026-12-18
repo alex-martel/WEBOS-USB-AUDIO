@@ -84,6 +84,7 @@ setup() {
     alsa_quiet() { return 0; }
     alsa_player_loader() { printf '%s\n' "$R/lib/ld-linux.so.3"; }
     alsa_running() {
+        [ ! -f "$R/service-starting" ] || return 1
         i=$(cat "$R/invocation")
         pid=$i
         if [ "$pid" = 1 ]; then pid=101; fi
