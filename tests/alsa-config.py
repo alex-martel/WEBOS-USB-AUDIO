@@ -22,6 +22,8 @@ ALSA.snd_config_get_integer.argtypes = [PTR, c.POINTER(c.c_long)]
 ALSA.snd_config_delete.argtypes = [PTR]
 ALSA.snd_pcm_open.argtypes = [c.POINTER(PTR), c.c_char_p, c.c_int, c.c_int]
 ALSA.snd_pcm_close.argtypes = [PTR]
+ALSA.snd_pcm_readi.argtypes = [PTR, PTR, c.c_ulong]
+ALSA.snd_pcm_readi.restype = c.c_long
 ALSA.snd_pcm_set_params.argtypes = [PTR, c.c_int, c.c_int, c.c_uint, c.c_uint,
                                   c.c_int, c.c_uint]
 ALSA.snd_pcm_format_value.argtypes = [c.c_char_p]
@@ -40,9 +42,10 @@ class Config(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.auth = Path(directory.name) / "auth.conf"
-        config = Path(directory.name) / "alsa.conf"
-        config.write_text(DEFAULTS + generate("config", CARD, str(self.auth)))
+        self.home = Path(directory.name)
+        self.auth = self.home / "auth.conf"
+        self.config = self.home / "alsa.conf"
+        self.config.write_text(DEFAULTS + generate("config", CARD, str(self.auth)))
         old = os.environ.copy()
         # Restore the environment after releasing the process-global config.
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
@@ -50,7 +53,8 @@ class Config(unittest.TestCase):
         for key in ("INVOCATION_ID", "ALSA_PCM_CARD", "ALSA_CARD", "ALSA_PCM_DEVICE",
                     "TEST_CARD_ID", "TEST_CARD_DRIVER"):
             os.environ.pop(key, None)
-        os.environ["ALSA_CONFIG_PATH"] = str(config)
+        os.environ.update(ALSA_CONFIG_PATH=str(self.config), HOME=str(self.home),
+                          XDG_CONFIG_HOME=str(self.home))
 
     def publish(self, invocation=ID, playback=None):
         # Only kernel card-control results and, optionally, the hardware
@@ -211,6 +215,105 @@ class Config(unittest.TestCase):
         self.card()
         os.environ["INVOCATION_ID"] = OTHER_ID
         self.assertEqual(self.mode("hw:7,0"), "hw")
+
+    def master(self, user_hook=True, device_default=None):
+        """Model the system and user load hooks with a real libasound parser."""
+        system = self.home / "system.conf"
+        system.write_text("pcm.!default { type null }\npcm.monitor { type null }\n")
+        files = f'"{system}" "~/.asoundrc"' if user_hook else f'"{system}"'
+        device_source = device_default or "{ @func refer name defaults.pcm.device }"
+        return DEFAULTS + f"""
+@hooks [ {{ func load files [ {files} ] errors false }} ]
+pcm.hw {{
+    @args [ CARD DEV SUBDEV ]
+    @args.CARD {{
+        type string
+        default {{ @func getenv vars [ ALSA_PCM_CARD ALSA_CARD ]
+                   default {{ @func refer name defaults.pcm.card }} }}
+    }}
+    @args.DEV {{
+        type integer
+        default {{ @func igetenv vars [ ALSA_PCM_DEVICE ] default {device_source} }}
+    }}
+    @args.SUBDEV {{ type integer default {{ @func refer name defaults.pcm.subdevice }} }}
+    type hw
+    card $CARD
+    device $DEV
+    subdevice $SUBDEV
+}}
+"""
+
+    def daemon_config(self, master, linked):
+        ALSA.snd_config_update_free_global()
+        self.config.write_text(master)
+        link = self.home / ".asoundrc"
+        if link.is_symlink():
+            link.unlink()
+        if linked:
+            overlay = self.home / "overlay.conf"
+            overlay.write_text(generate("config", CARD, str(self.auth)))
+            link.symlink_to(overlay)
+
+    def unrelated(self):
+        return (self.raw("hw"), self.raw("hw:CARD=Internal,DEV=4,SUBDEV=1"),
+                self.mode("default"), self.mode("monitor"))
+
+    def test_user_hook_preserves_default_and_unrelated_pcm_dispatch(self):
+        stock = self.master()
+        self.daemon_config(stock, linked=False)
+        baseline = self.unrelated()
+        self.daemon_config(stock, linked=True)
+        self.publish(playback="pcm { type null }")
+        os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.unrelated(), baseline)
+        self.assertEqual(self.mode("hw:TestUSB,0"), "asym")
+        self.assertEqual(self.mode("hw:2,0"), "asym")
+        self.assertEqual(self.playback_result(), 0)
+        self.assertEqual(self.resolve("hw:TestUSB,0,3", [
+            ("capture.pcm.type", "string"), ("capture.pcm.card", "string"),
+            ("capture.pcm.device", "integer"), ("capture.pcm.subdevice", "integer")
+        ]), ("hw", CARD, 0, 3))
+        # Stand in for the raw hardware capture PCM with a file source.
+        # The real asym dispatch must deliver the original sample bytes.
+        source = self.home / "capture.raw"
+        samples = b"\x00\x80\xff\x7f" * 32
+        source.write_bytes(samples)
+        raw = f'type file slave.pcm {{ type null }} file "/dev/null" infile "{source}" format raw'
+        auth = self.auth.read_text().replace(
+            'capture.pcm { type hw card "TestUSB" device 0 subdevice $SUBDEV }',
+            f"capture.pcm {{ {raw} }}")
+        self.replace_auth(auth)
+        handle = PTR()
+        self.assertEqual(ALSA.snd_pcm_open(c.byref(handle), b"hw:TestUSB,0", 1, 0), 0)
+        try:
+            self.assertEqual(ALSA.snd_pcm_set_params(handle, ALSA.snd_pcm_format_value(b"S16_LE"),
+                                                    3, 2, 48000, 0, 100000), 0)
+            buffer = c.create_string_buffer(len(samples))
+            self.assertEqual(ALSA.snd_pcm_readi(handle, buffer, len(samples) // 4), len(samples) // 4)
+            self.assertEqual(buffer.raw, samples)
+        finally:
+            ALSA.snd_pcm_close(handle)
+
+    def test_inline_probe_cannot_verify_the_daemon_load_hook(self):
+        stock = self.master(user_hook=False)
+        self.daemon_config(stock, linked=True)
+        self.publish(playback="pcm { type null }")
+        os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.mode("hw:2,0"), "hw")
+        ALSA.snd_config_update_free_global()
+        self.config.write_text(stock + generate("config", CARD, str(self.auth)))
+        self.assertEqual(self.playback_result(), 0)
+
+    def test_successful_conversion_can_still_change_unrelated_defaults(self):
+        stock = self.master(device_default="7")
+        self.daemon_config(stock, linked=False)
+        baseline = self.unrelated()
+        self.daemon_config(stock, linked=True)
+        self.publish(playback="pcm { type null }")
+        os.environ["INVOCATION_ID"] = ID
+        self.assertEqual(self.playback_result(), 0)
+        self.assertEqual(baseline[0], ("hw", "Internal", 7, -1))
+        self.assertEqual(self.raw("hw"), ("hw", "Internal", 3, -1))
 
     def test_config_injection_and_invalid_values(self):
         for args in (("config", 'Bad.Card', str(self.auth)),
