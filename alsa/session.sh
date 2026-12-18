@@ -327,15 +327,15 @@ alsa_idle_native() {
         alsa_app_hook_owned && [ "$(sp_mount_layout "$SP_SRC-$app_nonce")" = clear ] || return 1
         idle_owner=$app_owner
     else
-        [ ! -e "$HOOK" ] && [ ! -L "$HOOK" ] || return 1
+        [ ! -e "$HOOK" ] && [ ! -L "$HOOK" ] &&
+            [ "$(sound_get)" = "$alsa_previous" ] || return 1
     fi
+    # After the restart LG can choose a fallback. Routing is reconciled
+    # after arming, separately from native switch ownership.
     [ "$MODE" = profile ] && [ "$(owners)" = "$idle_owner" ] &&
     ! copying && ! sp_mounted &&
     ! copy_pid >/dev/null && ! watch_pid >/dev/null &&
-    check_all && [ -z "$LIVE$STOCK" ] && [ "$KERNEL" = ready ] || return 1
-    # During startup LG can change Sound Out as it restarts. The saved
-    # route is restored after arming without weakening the ownership checks.
-    [ "${1:-}" = startup ] || [ "$(sound_get)" = "$alsa_previous" ]
+    check_all && [ -z "$LIVE$STOCK" ] && [ "$KERNEL" = ready ]
 }
 
 alsa_find_index() {
@@ -502,13 +502,13 @@ alsa_restore_route() {
         current=$(sound_get)
         [ -n "$current" ] || return 1
         if [ "$current" != "$desired" ]; then
+            # Restore from LG's fallback or automatic USB selection.
+            # Preserve a different non-USB choice after the snapshot.
+            [ "$current" = "$2" ] || [ "$current" = usb_speaker ] || return 0
             if [ "$desired" = usb_speaker ]; then
-                # Only replace the route observed after LG's restart and
-                # native enablement. A later non-USB selection takes priority.
-                [ "$current" = "$2" ] || return 0
                 [ "$(alsa_endpoint)" = "$alsa_target" ] || return 1
                 sound_set "$desired"
-            elif [ "$current" = usb_speaker ] || [ "$current" = "$alsa_previous" ]; then
+            else
                 sound_handback "$desired"
             fi
             return
@@ -788,10 +788,7 @@ alsa_app_arm() {
     if ! write_file "$ADDED" 1 || ! owner_add "$app_owner" || ! sp_on "$SP_SRC-$app_nonce"; then
         die "Could not enable native USB for the compatibility owner."
     fi
-    route_before_add=''
-    if [ "$1" = startup ] && [ "$startup_route" = usb_speaker ]; then
-        route_before_add=$(sound_get)
-    fi
+    route_before_add=$(sound_get)
     alsa_discover_active
     if ! alsa_restore_route "$1" "$route_before_add"; then
         lg_handback require-output "$app_output" ||

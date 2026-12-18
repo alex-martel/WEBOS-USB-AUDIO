@@ -57,6 +57,10 @@ open(db,'w').write(json.dumps(d,indent=4))" "$4" "$UA_ROOT/.live" "$UA_ROOT/var/
             [ -f "$UA_ROOT/.headphone-reverts" ] && { echo '{"returnValue":true}'; exit 0; } ;;
         esac
         printf '%s' "$4" | sed -n 's/.*"soundOutput":"\([^"]*\)".*/\1/p' > "$UA_ROOT/.sound"
+        route=$(cat "$UA_ROOT/.sound")
+        if [ -f "$UA_ROOT/.tv-volume-$route" ]; then
+            cat "$UA_ROOT/.tv-volume-$route" > "$UA_ROOT/.tv-volume"
+        fi
         echo '{"returnValue":true}' ;;
     # The Homebrew Channel installing an update; FAKE_INSTALL_FAIL: a bad download
     *hbchannel.service/install*)

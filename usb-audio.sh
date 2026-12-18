@@ -845,14 +845,18 @@ sound_event() {
         _sw=0
         while device && [ "$_sw" -lt "${UA_UNPLUG_WAIT:-3}" ]; do sleep 1; _sw=$((_sw + 1)); done
         if device; then write_file "$PREV" "$_sn"; return 0; fi
-        # Unplugged: LG has already switched, at that output's own volume
+        # Protect the final fallback; LG may still expose USB's volume
+        # while it moves through an intermediate output.
         [ "$(sound_get)" = "$_sn" ] || return 0
-        volume_cap_now "$_sn"
         _sp=$(cat "$PREV" 2>/dev/null)
-        if [ -n "$_sp" ] && ! is_usb "$_sp" && [ "$_sp" != "$_sn" ] && [ "$(sound_get)" = "$_sn" ]; then
-            if sound_handback "$_sp"; then log_change sound-restored "$_sn -> $_sp"
-            else log_change sound-restore-failed "$_sn -> $_sp"; fi
+        if [ -n "$_sp" ] && ! is_usb "$_sp" && [ "$_sp" != "$_sn" ]; then
+            if sound_handback "$_sp"; then
+                log_change sound-restored "$_sn -> $_sp"
+                return 0
+            fi
+            log_change sound-restore-failed "$_sn -> $_sp"
         fi
+        volume_cap_now "$_sn"
         return 0
     fi
     write_file "$PREV" "$_sn"

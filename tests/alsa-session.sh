@@ -105,6 +105,7 @@ setup() {
                     case "$case_name" in
                         app-hook-replaced) printf 'S=%s\nexit 99\n' "$ALSA_SCRIPT" > "$HOOK" ;;
                         app-native-changed) : > "$R/native-live" ;;
+                        app-restart-fallback) printf 'tv_speaker\n' > "$R/route" ;;
                         startup-fallback|startup-later-choice)
                             if [ -f "$R/rebooted" ]; then
                                 check test "$(alsa_status)" = working
@@ -186,7 +187,7 @@ setup() {
             grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
         fi
         case "$case_name:$(test ! -f "$R/rebooted" || say rebooted)" in
-            startup-fallback:rebooted) ;;
+            app-restart-fallback:|startup-fallback:rebooted) ;;
             startup-later-choice:rebooted) printf 'external_optical\n' > "$R/route" ;;
             *) printf 'usb_speaker\n' > "$R/route" ;;
         esac
@@ -776,7 +777,7 @@ watch-start"
 for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route app-generation-changed app-generation-missing \
     app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
     app-reboot app-shared-deleted app-mixed app-updating app-conflict app-foreign-hook app-hook-replaced \
-    app-native-changed app-probe-fails app-usb-start app-speaker-start app-replaced-link app-other-owner app-restore-uncertain; do
+    app-native-changed app-probe-fails app-usb-start app-speaker-start app-restart-fallback app-replaced-link app-other-owner app-restore-uncertain; do
     app_case "$app_test"
     passed=$((passed + 1))
     printf 'ok   %s\n' "$app_test"
