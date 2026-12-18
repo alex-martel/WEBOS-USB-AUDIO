@@ -4,6 +4,8 @@ The experimental backend uses stock ALSA `plug` for native single-output USB pla
 
 ## App controls and commands
 
+ALSA compatibility comes with the app package.  The standalone release script supports the stock backends.
+
 Turn USB sound off before choosing **Native LG with ALSA compatibility**.  Start from a working non-USB Sound Out with low gains, one USB playback endpoint and no other USB Audio owner.  The app discovers the endpoint.  A device that accepts LG's complete S16_LE stereo 48 kHz playback tuple uses ordinary Native LG and ordinary Off.  Conversion requires a successful isolated probe and explicit paired audio restart consent.
 
 Use the app's controls for the installed app owner.  For owner-run development tests after independent review, the checkout uses the SSH owner:
@@ -30,14 +32,14 @@ sh /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh status
 sh /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh off --accept-audio-restarts
 ```
 
-The legacy kernel-ID record from `7d436ce` can be cleared by updated Off or `sh usb-audio.sh alsa-recover-legacy` after review.  This requires expired owned state.  An interrupted current activation can use explicit Off.  Keep unknown configurations and old development state under `/run` for review.
+Development builds that used kernel boot IDs or a record inside the shared data directory can use the [`786b192` checkout](https://github.com/alex-martel/WEBOS-USB-AUDIO/tree/786b192f88c9583a16fb01626200dece58e2fc9f) after review.  Use its `off --accept-audio-restarts` for shared-directory records and `alsa-recover-legacy` for kernel-ID records after verifying expired state.  Current managed-generation installations can use their own recovery copy.  Keep unknown configurations and old development state under `/run` for review.
 
 ## Packaged C3 validation
 
 See the [owner-run validation matrix](../docs/development/lifecycle.md#owner-run-startup-validation) and [hardware checkpoints](../docs/development/findings.md).  An optional checkout probe uses an ALSA configuration scoped to the player process.  Supply the live ALSA card ID and index.
 
 ```sh
-sh alsa/compat.sh probe A7P 2 auto
+sh alsa/compat.sh probe A7P 2
 python3 tests/alsa-config.py
 sh tests/alsa-session.sh
 ```

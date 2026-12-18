@@ -52,10 +52,10 @@ class Config(unittest.TestCase):
             os.environ.pop(key, None)
         os.environ["ALSA_CONFIG_PATH"] = str(config)
 
-    def publish(self, invocation=ID, playback=None, negotiation="fixed"):
+    def publish(self, invocation=ID, playback=None):
         # Only kernel card-control results and, optionally, the hardware
         # device are modeled. ALSA evaluates the rest of the definition.
-        auth = generate("authorize", invocation, CARD, negotiation)
+        auth = generate("authorize", invocation, CARD)
         for func, var in (("card_id", "TEST_CARD_ID"), ("card_driver", "TEST_CARD_DRIVER")):
             lookup = "{ @func " + func + " card $CARD }"
             self.assertIn(lookup, auth)
@@ -119,11 +119,9 @@ class Config(unittest.TestCase):
         self.publish()
         os.environ["INVOCATION_ID"] = ID
         fields = [("type", "string"), ("playback.pcm.type", "string"),
-                  ("playback.pcm.slave.pcm.type", "string"), ("capture.pcm.type", "string"),
-                  ("playback.pcm.slave.format", "string"), ("playback.pcm.slave.channels", "integer"),
-                  ("playback.pcm.slave.rate", "integer")]
+                  ("playback.pcm.slave.pcm.type", "string"), ("capture.pcm.type", "string")]
         for name in ("hw:TestUSB,0,3", "hw:CARD=2,DEV=0,SUBDEV=3"):
-            self.assertEqual(self.resolve(name, fields), ("asym", "plug", "hw", "hw", "S24_3LE", 2, 48000))
+            self.assertEqual(self.resolve(name, fields), ("asym", "plug", "hw", "hw"))
             for path in ("playback.pcm.slave.pcm", "capture.pcm"):
                 request = [(path + "." + key, kind) for key, kind in
                            (("card", "string"), ("device", "integer"), ("subdevice", "integer"))]
@@ -174,7 +172,7 @@ class Config(unittest.TestCase):
 
     def test_first_open_after_replug_uses_same_gate(self):
         os.environ["INVOCATION_ID"] = ID
-        self.publish(negotiation="auto")
+        self.publish()
         original_gate = self.auth.stat().st_ino
         self.assertEqual(self.mode("hw:2,0"), "asym")
         self.card("Missing", "Missing")
@@ -189,30 +187,22 @@ class Config(unittest.TestCase):
         self.assertEqual(self.mode("hw:7,1"), "hw")
         self.assertEqual(self.auth.stat().st_ino, original_gate)
 
-    def playback_result(self, access=3):
+    def playback_result(self):
         handle = PTR()
         result = ALSA.snd_pcm_open(c.byref(handle), b"hw:2,0", 0, 0)
         self.assertEqual(result, 0)
         try:
             return ALSA.snd_pcm_set_params(handle, ALSA.snd_pcm_format_value(b"S16_LE"),
-                                          access, 2, 48000, 0, 100000)
+                                          0, 2, 48000, 0, 100000)
         finally:
             ALSA.snd_pcm_close(handle)
-
-    def test_fixed_format_negotiation(self):
-        os.environ["INVOCATION_ID"] = ID
-        self.publish(playback="pcm { type null }")
-        self.assertEqual(self.playback_result(), 0)
-        # A mulaw PCM with a linear slave only accepts MU_LAW input.
-        self.publish(playback="pcm { type mulaw slave { format S16_LE pcm { type null } } }")
-        self.assertLess(self.playback_result(), 0)
 
     def test_unconstrained_negotiation_and_capture(self):
         os.environ["INVOCATION_ID"] = ID
         # This stock plugin accepts only MU_LAW from its client.
         playback = "pcm { type mulaw slave { format S16_LE pcm { type null } } }"
-        self.publish(negotiation="auto", playback=playback)
-        self.assertEqual(self.playback_result(access=0), 0)  # MMAP_INTERLEAVED
+        self.publish(playback=playback)
+        self.assertEqual(self.playback_result(), 0)  # MMAP_INTERLEAVED
         self.assertEqual(self.resolve("hw:7,0", [("capture.pcm.type", "string"),
                                                  ("capture.pcm.device", "integer")]), ("hw", 0))
         self.assertEqual(self.mode("hw:7,1"), "hw")
@@ -234,6 +224,10 @@ class Config(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
+    SETUP = ("Plug PCM: Rate conversion PCM\n  access : MMAP_INTERLEAVED\n"
+             "  format : S16_LE\n  channels : 2\n  rate : 48000\n"
+             "Slave: Hardware PCM\n  format : S24_3LE\n  rate : 44100\n")
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -288,26 +282,26 @@ test -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}"
 test "$(stat -c %a "$HOME")" = 700
 test "$(stat -c %a "$ALSA_CONFIG_PATH" "$HOME/auth.conf")" = "$(printf '600\n600')"
 grep -Fq "i$INVOCATION_ID {" "$HOME/auth.conf"
-if [ "$3" = -M ]; then
-    ! grep -Eq '(format|channels|rate) ' "$HOME/auth.conf"
-    cat "${0%/*}/setup" >&2
-fi
+test "$3" = -M
+! grep -Eq '(format|channels|rate) ' "$HOME/auth.conf"
+cat "${0%/*}/setup" >&2
 printf '%s\n' "$HOME"
 exit "$(cat "${0%/*}/result")"
 """)
         player.chmod(0o755)
+        (bin_dir / "setup").write_text(self.SETUP)
         self.env = dict(os.environ, UA_ROOT=str(self.root),
                         PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
         self.env.pop("LD_PRELOAD", None)
         self.env.pop("LD_LIBRARY_PATH", None)
         self.env.pop("LD_AUDIT", None)
 
-    def probe(self, expected_exit=0, loader=None, negotiation="fixed"):
+    def probe(self, expected_exit=0, loader=None):
         player = self.root / "bin/aplay"
         player.with_name("result").write_text(str(expected_exit))
-        args = ["probe", CARD, INDEX, negotiation]
+        args = ["probe", CARD, INDEX]
         if loader:
-            args = ["probe-with-loader", CARD, INDEX, loader, player, negotiation]
+            args = ["probe-with-loader", CARD, INDEX, loader, player]
         return subprocess.run(["sh", SCRIPT, *args], env=self.env,
                               text=True, capture_output=True, check=False)
 
@@ -320,7 +314,7 @@ exit "$(cat "${0%/*}/result")"
             self.assertFalse(Path(path).exists(), path)
 
     def test_unsupported_playback_is_rejected_before_launch(self):
-        self.stream.write_text(self.stream.read_text().replace("S24_3LE", "S16_LE"))
+        self.stream.write_text(self.stream.read_text().replace("Rates: 48000", "Rates: unknown"))
         result = self.probe()
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not match the trial layout", result.stderr)
@@ -335,7 +329,7 @@ exit "$(cat "${0%/*}/result")"
                                "Capture:\n" + self.alternate("S16_LE", 2, "48000"))
 
     def eligibility(self):
-        return subprocess.run(["sh", SCRIPT, "endpoint", CARD, INDEX, "auto"],
+        return subprocess.run(["sh", SCRIPT, "endpoint", CARD, INDEX],
                               env=self.env, text=True, capture_output=True, check=False)
 
     def test_native_tuple_must_be_supported_by_the_same_alternate(self):
@@ -347,7 +341,7 @@ exit "$(cat "${0%/*}/result")"
         self.assertTrue(self.eligibility().stdout.startswith("native\n"))
         self.playback(self.alternate("S16_LE", 2, "8000 - 96000 (continuous)"))
         self.assertTrue(self.eligibility().stdout.startswith("native\n"))
-        self.assertEqual(self.probe(negotiation="auto").stdout, "")
+        self.assertEqual(self.probe().stdout, "")
 
     def test_generic_formats_and_unknown_layouts(self):
         for fmt in ("S24_3LE", "S24_LE", "S32_LE", "FLOAT_LE"):
@@ -362,18 +356,16 @@ exit "$(cat "${0%/*}/result")"
 
     def test_generic_probe_checks_the_generated_plug_and_parameters(self):
         result_file = self.root / "bin/setup"
-        setup = ("Plug PCM: Rate conversion PCM\n  access : MMAP_INTERLEAVED\n"
-                 "  format : S16_LE\n  channels : 2\n  rate : 48000\n"
-                 "Slave: Hardware PCM\n  format : S24_3LE\n  channels : 2\n  rate : 44100\n")
+        setup = self.SETUP
         for report, expected in ((setup, 0), (setup.replace("Plug PCM:", "Hardware PCM:"), 1),
                                  (setup.replace("rate : 48000", "rate : 47999"), 1)):
             with self.subTest(expected=expected, report=report):
                 result_file.write_text(report)
-                result = self.probe(negotiation="auto")
+                result = self.probe()
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertFalse(Path(result.stdout.strip()).exists(), result)
         result_file.write_text(setup)
-        self.assertEqual(self.probe(expected_exit=7, negotiation="auto").returncode, 7)
+        self.assertEqual(self.probe(expected_exit=7).returncode, 7)
 
     def test_activation_snapshot_detects_a_new_connection(self):
         def endpoint():

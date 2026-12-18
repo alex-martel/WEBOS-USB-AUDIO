@@ -59,8 +59,19 @@ setup() {
     printf 'A7P\n' > "$ASOUND/card2/id"
     printf '%s\n' "$R/sys/devices/trial/interface" > "$R/interface"
     : > "$R/trace"
-    digest=$(sha256sum "$stock" | awk '{print $1}')
     load_controller
+    mkdir -p "$R/etc/alsa/conf.d" "$R/usr/share/alsa/alsa.conf.d"
+    includes="$R/etc/alsa/conf.d"
+    targets="$R/usr/share/alsa/alsa.conf.d"
+    printf '# fixture for system PCM names\n' > "$R/etc/asound.conf"
+    printf '# fixture for PulseAudio PCM names\n' > "$targets/50-pulseaudio.conf"
+    printf '# fixture for the default PCM\n' > "$targets/99-pulseaudio-default.conf"
+    ln -s ../../../usr/share/alsa/alsa.conf.d/50-pulseaudio.conf "$includes/50-pulseaudio.conf"
+    ln -s ../../../usr/share/alsa/alsa.conf.d/99-pulseaudio-default.conf "$includes/99-pulseaudio-default.conf"
+    # Use made-up config contents while keeping the production profile matcher.
+    reviewed=$(sha256sum "$stock" "$R/etc/asound.conf" "$targets/50-pulseaudio.conf" \
+        "$targets/99-pulseaudio-default.conf" | awk '{printf "%s ", $1}')
+    alsa_reviewed_c3() { printf '%s\n' "$reviewed"; }
     fixture_uid=$(id -u)
     # The fake TV runs without root. Preserve real modes and inode checks.
     stat() {
@@ -202,7 +213,6 @@ setup() {
     sh() {
         if [ "$2" = probe-with-loader ]; then
             [ "$5" = "$R/lib/ld-linux.so.3" ] && [ "$6" = "$R/usr/bin/aplay" ] || return 1
-            if [ -f "$R/app-test" ] && [ "$7" != auto ]; then return 1; fi
             record probe
             [ ! -f "$R/fail-probe" ]
         else command sh "$@"; fi
@@ -255,22 +265,6 @@ printf 'ok   runtime_storage\n'
 (
     case_name=c3_config
     setup "$case_name"
-    mkdir -p "$R/etc/alsa/conf.d" "$R/usr/share/alsa/alsa.conf.d"
-    includes="$R/etc/alsa/conf.d"
-    targets="$R/usr/share/alsa/alsa.conf.d"
-    printf '# fixture for system PCM names\n' > "$R/etc/asound.conf"
-    printf '# fixture for PulseAudio PCM names\n' > "$targets/50-pulseaudio.conf"
-    printf '# fixture for the default PCM\n' > "$targets/99-pulseaudio-default.conf"
-    ln -s ../../../usr/share/alsa/alsa.conf.d/50-pulseaudio.conf "$includes/50-pulseaudio.conf"
-    ln -s ../../../usr/share/alsa/alsa.conf.d/99-pulseaudio-default.conf "$includes/99-pulseaudio-default.conf"
-    # Use made-up config contents while keeping the production profile matcher.
-    reviewed=$(sha256sum "$stock" "$R/etc/asound.conf" "$targets/50-pulseaudio.conf" \
-        "$targets/99-pulseaudio-default.conf" | awk '{printf "%s ", $1}')
-    alsa_reviewed_c3() { printf '%s\n' "$reviewed"; }
-    # The profile checks below consume the digest inside this test subshell.
-    # shellcheck disable=SC2030
-    alsa_digest=$digest
-    check alsa_stock_matches
     check alsa_config_clear
     mkdir -p "$R/home/root/.config/alsa"
     if alsa_config_clear; then die "XDG ALSA config accepted."; fi
@@ -469,7 +463,9 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     rmdir "$view$R/tmp"
     ln -s "$R/tmp" "$view$R/tmp"
     ln -s "$R/mnt" "$view$R/mnt"
+    ln -s "$R/etc" "$view$R/etc"
     check test "$(alsa_running)" = "$alsa_old"
+    rm "$view$R/etc"
     mkdir "$view$R/etc"
     printf 'different configuration\n' > "$view$R/etc/asound.conf"
     if alsa_running; then die "A private system configuration was accepted."; fi
@@ -501,14 +497,13 @@ setup_app() {
     SELF="$HERE/usb-audio.sh"
     HELPER="$HERE/ua.js"
     mkdir -p "$APPS/$APP_ID/assets/alsa"
-    cp "$SELF" "$APPS/$APP_ID/assets/"
+    cp "$SELF" "$HELPER" "$APPS/$APP_ID/assets/"
     cp "$HERE/alsa/session.sh" "$HERE/alsa/compat.sh" "$APPS/$APP_ID/assets/alsa/"
     default_owner() { say "$APP_ID"; }
     # shellcheck disable=SC2329 # The extracted route helper calls this mock.
     alsa_load() { return 0; }
     alsa_update_busy() { [ -f "$R/updating" ]; }
     configd_up() { return 0; }
-    alsa_c3_digest() { alsa_digest=$digest; }
     secure_data() { mkdir -p "$DATA"; }
     note_prev() { write_file "$PREV" "$(sound_get)"; }
     write_file() { printf '%s\n' "$2" > "$1.new" && mv "$1.new" "$1"; }
@@ -560,7 +555,7 @@ app_case() (
     fi
     if [ "$case_name" = app-conflict ]; then
         ln -s "$R/unrelated" "$alsa_link"
-        if cmd_alsa_app on A7P 2; then die "Accepted an unknown dangling link."; fi
+        if cmd_alsa_app on; then die "Accepted an unknown dangling link."; fi
         check test "$(readlink "$alsa_link")" = "$R/unrelated"
         check missing "$ALSA_RECORD"
         return 0
@@ -607,7 +602,7 @@ activation-restart'
     fi
     if [ "$case_name" = app-activation-uncertain ]; then
         : > "$R/fail-activation"
-        if cmd_alsa_app on A7P 2; then die "Accepted a failed activation restart."; fi
+        if cmd_alsa_app on; then die "Accepted a failed activation restart."; fi
         check test "$(alsa_app_status)" = 'recovery-needed Activation or restoration is incomplete.'
         if cmd_alsa_app off; then die "Accepted an uncertain activation after recovery."; fi
         check test "$(grep -c restart "$R/trace")" = 1
@@ -668,7 +663,7 @@ activation-restart'
         return 0
     fi
     if [ "$case_name" = app-interrupted-native ]; then
-        if cmd_alsa_app on A7P 2; then die "Accepted interrupted native enable."; fi
+        if cmd_alsa_app on; then die "Accepted interrupted native enable."; fi
         check test "$(alsa_app_status)" = 'recovery-needed Activation or restoration is incomplete.'
         check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
         check cmd_alsa_app off
@@ -679,7 +674,7 @@ activation-restart'
     app_expected_route=external_arc
     if [ "$case_name" = app-speaker-start ]; then app_expected_route=tv_speaker; fi
     printf '%s\n' "$app_expected_route" > "$R/route"
-    check cmd_alsa_app on A7P 2
+    check cmd_alsa_app on
     check test "$(alsa_app_status)" = armed
     check test "$(owners)" = "$APP_ID"
     check cmp -s "$SELF" "$R$ALSA_SCRIPT"

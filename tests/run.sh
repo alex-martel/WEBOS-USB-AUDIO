@@ -1721,7 +1721,6 @@ test_alsa_packaged_recovery() {
     alsa_profile_fixture
     alsa_profile_mount bound
     _store="$UA_ROOT/var/lib/webosbrew/usb-audio-alsa"
-    mkdir -m 700 "$_store"
     mkdir "$_store/alsa" "$UA_ROOT/home" "$UA_ROOT/home/root"
     cp "$ROOT/usb-audio.sh" "$ROOT/ua.js" "$_store/"
     cp "$ROOT/alsa/session.sh" "$ROOT/alsa/compat.sh" "$_store/alsa/"
@@ -1776,7 +1775,7 @@ test_alsa_packaged_pinned_off() {
 #!/bin/sh
 printf 'pinned %s\n' "$*"
 EOF
-    printf 'owned candidate\n' > "$_store/record"
+    printf 'nonce %s native ssh external_arc\n' "$profile_boot" > "$_store/record"
     run_app off --accept-audio-restarts
     check "installed entry point delegates to complete pinned copy" has 'pinned off --accept-audio-restarts'
     mv "$_store/alsa/session.sh" "$_store/untrusted"
@@ -1809,16 +1808,12 @@ EOF
     printf '1\n' > "$(DATA)/added"
     run_profile_helper hook_write /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh /var/lib/webosbrew/usb-audio-alsa/boot.log
     printf 'true\n' > "$UA_ROOT/.sp-state"
-    run alsa-recover-legacy
-    check "legacy recovery refuses a live native flag" has 'still has live state'
-    check "legacy link retained" test -L "$UA_ROOT/home/root/.asoundrc"
-    printf 'false\n' > "$UA_ROOT/.sp-state"
     run off --accept-audio-restarts
-    check "current Off handles expired legacy record" is "$RC" 0
+    check "current Off points legacy installs to a compatible checkout" has 'compatible development checkout'
     check "does not hand legacy Off to old pinned code" lacks 'old pinned copy ran'
-    check "owned dangling link removed" test ! -L "$UA_ROOT/home/root/.asoundrc"
-    check "legacy consent and recovery record removed" test ! -e "$_store"
-    check "owned hook removed" test ! -e "$(HOOK)"
+    check "legacy link retained" test -L "$UA_ROOT/home/root/.asoundrc"
+    check "legacy consent and record retained" test -f "$_store/startup"
+    check "legacy hook retained" test -f "$(HOOK)"
     check "Sound Out retained" is "$(sound)" tv_speaker_external_arc
 }
 
@@ -1900,7 +1895,7 @@ EOF
     profile_nonce=aabb1122aabb1122aabbaabb1122aabb
     profile_ram="$UA_ROOT/tmp/usb-audio/webos-profile"
     profile_dst="$UA_ROOT/var/webos-profile"
-    profile_record="$(DATA)/alsa-compat"
+    profile_record="$UA_ROOT/var/lib/webosbrew/usb-audio-alsa/record"
     printf '00000000-0000-0000-0000-000000000001\n' > "$UA_ROOT/proc/sys/kernel/random/boot_id"
     mkdir -p "$profile_ram"
 }
@@ -1911,7 +1906,8 @@ alsa_profile_mount() {
     printf '%s\n' "$profile_boot" > "$UA_ROOT/tmp/ua-alsa/generation"
     : > "$UA_ROOT/tmp/ua-alsa/lock"
     chmod 600 "$UA_ROOT/tmp/ua-alsa/generation" "$UA_ROOT/tmp/ua-alsa/lock"
-    printf '%s %s native\n' "$profile_nonce" "$profile_boot" > "$profile_record"
+    mkdir -m 700 "${profile_record%/*}"
+    printf '%s %s native ssh tv_speaker_external_arc\n' "$profile_nonce" "$profile_boot" > "$profile_record"
     chmod 600 "$profile_record"
     printf 'ssh\n' > "$(DATA)/owners"
     printf '1\n' > "$(DATA)/added"
@@ -1934,7 +1930,7 @@ test_alsa_armed_report() {
     _output_id=11111111111111111111111111111111
     _pair_id=22222222222222222222222222222222
     sh "$ROOT/alsa/compat.sh" config A7P "$_session/gate.conf" > "$_override"
-    sh "$ROOT/alsa/compat.sh" authorize "$_output_id" A7P auto > "$_session/gate.conf"
+    sh "$ROOT/alsa/compat.sh" authorize "$_output_id" A7P > "$_session/gate.conf"
     printf 'A7P %s %s auto\n' "$_output_id" "$_pair_id" > "$_session/armed"
     chmod 600 "$_override" "$_session/gate.conf" "$_session/armed"
     ln -s "$_override" "$UA_ROOT/home/root/.asoundrc"
@@ -1977,7 +1973,7 @@ alsa_profile_finish_after_reboot() {
 test_alsa_profile_activation_conflict() {
     alsa_profile_fixture
     "$UA_MOUNT" -t tmpfs -o rw usb-audio-profile "$profile_ram"
-    run on --alsa --accept-audio-restarts A7P 2
+    run on --alsa --accept-audio-restarts
     check "untagged RAM mount prevents activation" has 'Existing systemprofile mounts'
     check "mount untouched" grep -Fq "usb-audio-profile $profile_ram " "$UA_ROOT/proc/mounts"
     check "no profile rescan" not_called debug/rescan
@@ -2050,7 +2046,7 @@ run_profile_helper() {
 recover_profile() {
     mode
     alsa_load || return 1
-    alsa_c3_digest() { alsa_digest=$(sha256sum "$alsa_stock" | awk '{print $1}'); }
+    alsa_config_clear() { [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ]; }
     alsa_scope() { return 0; }
     alsa_quiet() { return 0; }
     alsa_running() {

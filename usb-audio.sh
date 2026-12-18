@@ -126,9 +126,6 @@ ALSA_STORE="$R/var/lib/webosbrew/usb-audio-alsa"
 ALSA_SCRIPT=/var/lib/webosbrew/usb-audio-alsa/usb-audio.sh
 ALSA_OLD_RECORD="$DATA/alsa-compat"
 ALSA_RECORD="$ALSA_STORE/record"
-if [ ! -e "$ALSA_RECORD" ] && [ ! -L "$ALSA_RECORD" ]; then
-    if [ -e "$ALSA_OLD_RECORD" ] || [ -L "$ALSA_OLD_RECORD" ]; then ALSA_RECORD=$ALSA_OLD_RECORD; fi
-fi
 # Updating this app: the last check, the install's state and log
 UPD="$RUN/self-update"
 RELEASES="${UA_RELEASE_BASE:-https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/releases}"
@@ -1925,7 +1922,7 @@ last() {
 # At every start, from the hook: one try, never a loop
 cmd_apply() {
     if alsa_recovery_pending; then
-        if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] && alsa_load; then cmd_alsa_app reconcile "$WAIT"; return $?; fi
+        if [ -f "$ALSA_RECORD" ] && alsa_load; then cmd_alsa_app reconcile "$WAIT"; return $?; fi
         say "ALSA compatibility needs explicit Off."
         return 0
     fi
@@ -2282,20 +2279,13 @@ case "${1:-}" in
     output|set) alsa_recovery_pending && die "Turn off ALSA compatibility before changing backends." ;;
 esac
 if [ "${1:-}:${2:-}" = on:--alsa ]; then
-    { [ "$#" = 3 ] || [ "$#" = 5 ]; } && [ "${3:-}" = --accept-audio-restarts ] ||
-        die "Usage: sh usb-audio.sh on --alsa --accept-audio-restarts [CARD INDEX]"
+    [ "$#" = 3 ] && [ "${3:-}" = --accept-audio-restarts ] ||
+        die "Usage: sh usb-audio.sh on --alsa --accept-audio-restarts"
     alsa_load || die "This copy does not carry the ALSA compatibility scripts."
-    shift 3
-    cmd_alsa_app on "$@"
+    cmd_alsa_app on
     exit $?
 fi
 case "${1:-}" in
-    alsa-recover-legacy)
-        [ "$#" = 1 ] || die "Usage: sh usb-audio.sh alsa-recover-legacy"
-        alsa_load || die "This copy does not carry the ALSA compatibility scripts."
-        cmd_alsa_app legacy
-        exit $?
-        ;;
     alsa-startup|alsa-resume)
         [ "$#" = 2 ] && [ "$2" = --accept-audio-restarts ] ||
             die "Usage: sh usb-audio.sh $1 --accept-audio-restarts"
@@ -2307,11 +2297,14 @@ esac
 if [ "${1:-}:${2:-}" = off:--accept-audio-restarts ]; then
     [ "$#" = 2 ] || die "Usage: sh usb-audio.sh off --accept-audio-restarts"
     alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."
-    if is_root && alsa_load && alsa_app_read; then
-        case "$app_boot" in g*) ;; *) cmd_alsa_app legacy; exit $? ;; esac
+    # Only the managed-generation format delegates to a pinned package.
+    # Older development installs can use the checkpoint that owns them.
+    if [ -e "$ALSA_OLD_RECORD" ] || [ -L "$ALSA_OLD_RECORD" ]; then
+        die "Run Off from the ALSA recovery copy or a compatible development checkout."
     fi
-    if is_root && [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] && alsa_recovery_copy &&
-        ! [ "$SELF" -ef "$R$ALSA_SCRIPT" ]; then
+    if is_root && alsa_recovery_copy && ! [ "$SELF" -ef "$R$ALSA_SCRIPT" ] &&
+        [ -f "$ALSA_RECORD" ] && [ ! -L "$ALSA_RECORD" ] && read -r _ generation _ < "$ALSA_RECORD"; then
+        case "$generation" in g*) ;; *) die "Run Off from the ALSA recovery copy or a compatible development checkout." ;; esac
         exec sh "$R$ALSA_SCRIPT" off --accept-audio-restarts
     fi
     alsa_load || die "Run Off from the ALSA recovery copy or a compatible development checkout."
