@@ -71,7 +71,6 @@ EOF_SEGMENTS
 )
 
 alsa_player_loader() (
-    [ -z "${LD_PRELOAD:-}${LD_AUDIT:-}" ] || return 1
     lib=$(alsa_library) || return 1
     player=$1
     case "$player" in "$R/usr/bin/aplay"|"$R/bin/aplay") ;; *) return 1 ;; esac
@@ -91,7 +90,10 @@ alsa_player_loader() (
     loader_path="$R$loader"
     alias_path="$R/lib/${loader##*/}"
     if [ "$alias_path" -ef "$loader_path" ]; then loader_path=$alias_path; fi
-    listing=$(timeout 5 env -i LC_ALL=C "$loader_path" --list "$player" < /dev/null) || return 1
+    # Diagnose the loader's dependencies in a fresh environment even when
+    # the calling shell inherited LG's loader settings.
+    listing=$(LD_LIBRARY_PATH='' LD_PRELOAD='' LD_AUDIT='' \
+        timeout 5 env -i LC_ALL=C "$loader_path" --list "$player" < /dev/null) || return 1
     mapped=$(printf '%s\n' "$listing" |
         awk '$1 == "libasound.so.2" && $2 == "=>" {print $3}')
     case "$mapped" in /lib/*|/usr/lib/*|/lib64/*|/usr/lib64/*) ;; *) return 1 ;; esac

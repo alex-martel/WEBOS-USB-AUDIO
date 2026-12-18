@@ -2,6 +2,8 @@
 
 ## Packaged UI integration
 
+The owner-run packaged C3 activation at `560074d` stopped at player verification.  SSH and Homebrew Channel exec found the same `/usr/bin/aplay` and had matching executable and library search paths.  Homebrew inherited LG's `/usr/lib/libsystrim.so.3` preload, while SSH had an empty preload.  Both had empty audit settings.  The launchers now clear inherited library search, preload and audit variables for the dependency check and playback probe.  Both still run the verified stock loader and player in fresh child environments.  Service unit, environment and mapped-library checks remain in force.  The packaged retry is pending.
+
 The Output chooser uses shell preferences, and the app uses the reported ALSA state to select ordinary Off or consented restoration.  It requires a refreshed disabled state before continuing to a backend change or update.  The shell prefers the complete private recovery copy for Off.  The app's conversion checks still run through the existing shell eligibility logic.  No startup authorization, watcher or polling was added.
 
 Nine offline Chromium scenarios covered the chooser, restart consent, native bypass, armed status while disconnected, stale and incomplete recovery, and restoration before switching or updating.  The existing browser smoke tests passed in English, Spanish and Russian.  These are simulated TV states.  Package installation and remote interaction on the C3 remain pending, with `a2bc85bbfbcd6f34e8ee71d57124367b319126a5` as the owner-validated checkout checkpoint.

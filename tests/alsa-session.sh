@@ -541,7 +541,7 @@ printf 'ok   c3_config\n'
     cat > "$R/usr/lib/ld-linux.so.3" <<'EOF_LOADER'
 #!/bin/sh
 [ "$#" -eq 2 ] && [ "$1" = --list ] || exit 1
-[ -z "${LD_LIBRARY_PATH:-}" ] || exit 1
+[ -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" ] || exit 1
 printf 'libasound.so.2 => /lib/libasound.so.2 (0x123)\n'
 EOF_LOADER
     chmod +x "$R/usr/lib/ld-linux.so.3"
@@ -605,8 +605,12 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     alsa_old=$(alsa_running)
     check test "$alsa_old" = "$(printf '101 %032d 123 boot %032d' 1 2)"
     PATH="$R/usr/bin:$PATH"
-    timeout() { shift; "$@"; }
-    check test "$(LD_LIBRARY_PATH=/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib \
+    timeout() {
+        [ -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" ] || return 1
+        shift
+        "$@"
+    }
+    check test "$(LD_LIBRARY_PATH="$alsa_bsp_paths" LD_PRELOAD="$alsa_preload" LD_AUDIT='' \
         alsa_player_loader "$R/usr/bin/aplay")" = "$R/lib/ld-linux.so.3"
     rm "$R/lib/libasound.so.2.0.0"
     : > "$R/lib/libasound.so.2.0.0"
@@ -651,6 +655,12 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     cp "$R/proc/101/environ" "$R/env"
     printf 'LD_LIBRARY_PATH=/unexpected\000' >> "$R/proc/101/environ"
     if alsa_running; then die "Unexpected library path accepted."; fi
+    tr '\000' '\n' < "$R/env" | sed 's|^LD_PRELOAD=.*|LD_PRELOAD=/tmp/replacement.so|' |
+        tr '\n' '\000' > "$R/proc/101/environ"
+    if alsa_running; then die "Unexpected audiooutputd preload accepted."; fi
+    cp "$R/env" "$R/proc/101/environ"
+    printf 'LD_AUDIT=/tmp/audit.so\000' >> "$R/proc/101/environ"
+    if alsa_running; then die "Unexpected audiooutputd audit library accepted."; fi
     cp "$R/env" "$R/proc/101/environ"
     printf 'ALSA_CONFIG_PATH=/unknown\000' >> "$R/proc/101/environ"
     if alsa_running; then die "Unknown process ALSA config accepted."; fi

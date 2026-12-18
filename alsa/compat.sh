@@ -231,7 +231,6 @@ probe() (
     card=$1 index=$2 negotiation=$3
     if ! card_name "$1" || ! card_index "$2"; then fail "Invalid card or index."; fi
     if ! config_path "$STOCK" || [ ! -r "$STOCK" ]; then fail "Stock ALSA config is unavailable."; fi
-    [ -z "${LD_PRELOAD:-}${LD_AUDIT:-}" ] || fail "Run the probe without loader preloads or auditing."
     before=$(endpoint "$card" "$index" "$negotiation") || fail "USB playback endpoint does not match the trial layout."
     case "$before" in convert*) ;; *) fail "This endpoint already supports the native playback parameters." ;; esac
     id=$(tr -d '-' < "$ROOT/proc/sys/kernel/random/uuid")
@@ -251,9 +250,10 @@ probe() (
     mmap=''
     if [ "$negotiation" = auto ]; then mmap=1; fi
     status=0
-    timeout 5 env -i LC_ALL=C HOME="$dir" XDG_CONFIG_HOME="$dir" \
-        ALSA_CONFIG_DIR="${STOCK%/*}" ALSA_CONFIG_PATH="$dir/probe.conf" INVOCATION_ID="$id" \
-        "$@" -D "$pcm" ${mmap:+-M} -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero 2>"$dir/setup" || status=$?
+    LD_LIBRARY_PATH='' LD_PRELOAD='' LD_AUDIT='' \
+        timeout 5 env -i LC_ALL=C HOME="$dir" XDG_CONFIG_HOME="$dir" \
+            ALSA_CONFIG_DIR="${STOCK%/*}" ALSA_CONFIG_PATH="$dir/probe.conf" INVOCATION_ID="$id" \
+            "$@" -D "$pcm" ${mmap:+-M} -v -t raw -f S16_LE -c 2 -r 48000 -d 1 /dev/zero 2>"$dir/setup" || status=$?
     cat "$dir/setup" >&2
     [ "$(endpoint "$card" "$index" "$negotiation")" = "$before" ] || fail "USB endpoint changed during playback."
     if [ "$status" = 0 ] && [ "$negotiation" = auto ]; then

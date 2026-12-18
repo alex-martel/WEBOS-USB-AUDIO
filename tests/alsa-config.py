@@ -273,11 +273,18 @@ Capture:
         (stock / "alsa.conf").write_text(DEFAULTS)
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
+        timeout = bin_dir / "timeout"
+        timeout.write_text("""#!/bin/sh
+test -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" || exit 1
+shift
+exec "$@"
+""")
+        timeout.chmod(0o755)
         player = bin_dir / "aplay"
         player.write_text("""#!/bin/sh
 set -eu
 test "$1 $2" = "-D hw:TestUSB,0"
-test -z "${LD_LIBRARY_PATH:-}"
+test -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}"
 test "$(stat -c %a "$HOME")" = 700
 test "$(stat -c %a "$ALSA_CONFIG_PATH" "$HOME/auth.conf")" = "$(printf '600\n600')"
 grep -Fq "i$INVOCATION_ID {" "$HOME/auth.conf"
@@ -293,6 +300,7 @@ exit "$(cat "${0%/*}/result")"
                         PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
         self.env.pop("LD_PRELOAD", None)
         self.env.pop("LD_LIBRARY_PATH", None)
+        self.env.pop("LD_AUDIT", None)
 
     def probe(self, expected_exit=0, loader=None, negotiation="fixed"):
         player = self.root / "bin/aplay"
@@ -378,14 +386,18 @@ exit "$(cat "${0%/*}/result")"
         (self.usb / "devnum").write_text("4\n")
         self.assertNotEqual(before, endpoint())
 
-    def test_probe_sanitizes_stock_ssh_path(self):
+    def test_probe_sanitizes_inherited_loader_environment(self):
         self.env["LD_LIBRARY_PATH"] = "/mnt/bsppart/bsp/lib:/mnt/bsppart/bsp/usr/lib:/mnt/license/usr/lib"
-        self.assertEqual(self.probe().returncode, 0)
         loader = self.root / "lib/ld-linux.so.3"
         loader.parent.mkdir()
-        loader.write_text('#!/bin/sh\ntest -z "${LD_LIBRARY_PATH:-}" || exit 1\nexec "$@"\n')
+        loader.write_text('#!/bin/sh\ntest -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" || exit 1\nexec "$@"\n')
         loader.chmod(0o755)
-        self.assertEqual(self.probe(loader=loader).returncode, 0)
+        for preload, audit in (("", ""), ("/usr/lib/libsystrim.so.3", ""), ("/unknown.so", "/audit.so")):
+            with self.subTest(preload=preload, audit=audit):
+                self.env.update(LD_PRELOAD=preload, LD_AUDIT=audit)
+                for selected_loader in (None, loader):
+                    result = self.probe(loader=selected_loader)
+                    self.assertEqual(result.returncode, 0, result.stderr)
         result = self.probe(loader=self.root / "bin/aplay")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Invalid stock loader path", result.stderr)
