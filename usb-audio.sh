@@ -711,7 +711,7 @@ alsa_save_sound_out() (
     alsa_load || return 0
     umask 077
     alsa_lock
-    alsa_app_read && [ "$app_phase" = ready ] && [ "$(alsa_boot_id)" = "$app_boot" ] && alsa_startup_read || return 0
+    alsa_app_read && [ "$app_phase" = ready ] && [ "$(alsa_boot_generation)" = "$app_boot" ] && alsa_startup_read || return 0
     _out=$(sound_get)
     if [ -n "$_out" ] && [ "$_out" != "$startup_route" ]; then alsa_startup_write "$_out"; fi
 )
@@ -2284,6 +2284,12 @@ if [ "${1:-}:${2:-}" = on:--alsa ]; then
     exit $?
 fi
 case "${1:-}" in
+    alsa-recover-legacy)
+        [ "$#" = 1 ] || die "Usage: sh usb-audio.sh alsa-recover-legacy"
+        alsa_load || die "This copy does not carry the ALSA compatibility scripts."
+        cmd_alsa_app legacy
+        exit $?
+        ;;
     alsa-startup|alsa-resume)
         [ "$#" = 2 ] && [ "$2" = --accept-audio-restarts ] ||
             die "Usage: sh usb-audio.sh $1 --accept-audio-restarts"
@@ -2295,6 +2301,9 @@ esac
 if [ "${1:-}:${2:-}" = off:--accept-audio-restarts ]; then
     [ "$#" = 2 ] || die "Usage: sh usb-audio.sh off --accept-audio-restarts"
     alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."
+    if is_root && alsa_load && alsa_app_read; then
+        case "$app_boot" in g*) ;; *) cmd_alsa_app legacy; exit $? ;; esac
+    fi
     if is_root && [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] && alsa_recovery_copy &&
         ! [ "$SELF" -ef "$R$ALSA_SCRIPT" ]; then
         exec sh "$R$ALSA_SCRIPT" off --accept-audio-restarts

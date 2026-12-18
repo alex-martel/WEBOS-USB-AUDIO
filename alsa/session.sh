@@ -152,7 +152,7 @@ alsa_service_identity() (
 )
 
 # Compare systemd's invocation with the actual executable and process
-# environment. Include kernel start time and boot ID in the snapshot.
+# environment. Include process start time and the application generation.
 alsa_running() (
     identity=$(alsa_service_identity "$alsa_unit") || return 1
     pid=${identity% *} invocation=${identity#* }
@@ -179,14 +179,17 @@ alsa_running() (
         *) return 1 ;;
     esac
     start=$(sed 's/.*) //' "$proc/stat" | awk '{print $20}') || return 1
-    boot=$(cat "$R/proc/sys/kernel/random/boot_id") || return 1
+    snapshot_generation=none
+    if [ -e "$ALSA_RUNTIME/generation" ] || [ -L "$ALSA_RUNTIME/generation" ]; then
+        snapshot_generation=$(alsa_boot_generation) || return 1
+    fi
     pair=$(alsa_service_identity audiod.service) || return 1
     # shellcheck disable=SC2153 # AUDIOD is the stock path from usb-audio.sh.
     [ "$R/proc/${pair% *}/exe" -ef "$AUDIOD" ] || return 1
-    [ -n "$start" ] && [ -n "$boot" ] &&
+    [ -n "$start" ] &&
     [ "$(alsa_service_identity "$alsa_unit")" = "$identity" ] &&
     [ "$(alsa_service_identity audiod.service)" = "$pair" ] || return 1
-    printf '%s %s %s %s %s\n' "$pid" "$invocation" "$start" "$boot" "${pair#* }"
+    printf '%s %s %s %s %s\n' "$pid" "$invocation" "$start" "$snapshot_generation" "${pair#* }"
 )
 
 # Use the manager's clock, and wait out its checked rate limit once.
@@ -454,7 +457,13 @@ alsa_restart_activation() {
     alsa_active=$(alsa_restart_pair "$alsa_old") || die "Could not verify the activation restart."
 }
 
-alsa_restart_pair() { alsa_ctl restart "$alsa_unit" && alsa_wait_restart "$1"; }
+alsa_restart_pair() {
+    read -r _ _ _ generation _ <<EOF_GENERATION
+$1
+EOF_GENERATION
+    [ "$generation" = "$(alsa_boot_generation)" ] &&
+        alsa_ctl restart "$alsa_unit" && alsa_wait_restart "$1"
+}
 
 alsa_authorize_active() {
     read -r _ alsa_invocation _ _ alsa_pair_invocation <<EOF_ACTIVE
@@ -482,10 +491,11 @@ alsa_discover_active() {
 # The pair has passed a full inspection at this transition. Check that
 # neither service has been replaced while publishing or rediscovering.
 alsa_invocations_match() (
-    read -r pid invocation _ _ pair <<EOF_SNAPSHOT
+    read -r pid invocation _ generation pair <<EOF_SNAPSHOT
 $1
 EOF_SNAPSHOT
-    [ "$(alsa_service_identity "$alsa_unit")" = "$pid $invocation" ] &&
+    [ "$generation" = "$(alsa_boot_generation)" ] &&
+        [ "$(alsa_service_identity "$alsa_unit")" = "$pid $invocation" ] &&
         [ "$(alsa_status_invocation audiod.service)" = "$pair" ]
 )
 
@@ -497,16 +507,37 @@ alsa_bound_luna() {
 
 alsa_lock() {
     alsa_runtime_ok || die "The private ALSA runtime under /tmp is unavailable."
-    if [ ! -d "$ALSA_RUNTIME" ]; then mkdir -m 700 "$ALSA_RUNTIME" 2>/dev/null || :; fi
+    if [ ! -d "$ALSA_RUNTIME" ]; then
+        (
+            staged=$(mktemp -d "$R/tmp/.ua-alsa.XXXXXXXX") || exit 1
+            trap 'rm -f "$staged/lock" "$staged/generation"; rmdir "$staged" 2>/dev/null || :' EXIT
+            (umask 077; : > "$staged/lock") && alsa_create_generation "$staged" &&
+                mv -T "$staged" "$ALSA_RUNTIME" 2>/dev/null
+        ) || :
+    fi
     alsa_runtime_ok && [ -d "$ALSA_RUNTIME" ] || die "The private ALSA runtime under /tmp is unavailable."
     lock="$ALSA_RUNTIME/lock"
     if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
+        if [ -e "$ALSA_RUNTIME/generation" ] || [ -L "$ALSA_RUNTIME/generation" ]; then
+            die "The ALSA session lock is unavailable."
+        fi
         (set -C; : > "$lock") 2>/dev/null || :
     fi
     [ ! -L "$lock" ] && [ -f "$lock" ] && [ "$(stat -c '%u %a' "$lock")" = "0 600" ] ||
         die "The ALSA session lock is unavailable."
     exec 9>>"$lock"
     flock -n 9 || die "Another ALSA operation holds the lock."
+    if alsa_boot_generation >/dev/null; then return 0; fi
+    if [ -e "$ALSA_RUNTIME/generation" ] || [ -L "$ALSA_RUNTIME/generation" ]; then
+        die "The ALSA runtime generation could not be verified."
+    fi
+    # Older builds left a lock after Off. Seed it only with no live or
+    # durable session. Legacy recovery may inspect the old lock as-is.
+    if [ "${1:-}" = legacy ]; then return 0; fi
+    if alsa_recovery_pending || [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then
+        die "The ALSA runtime generation could not be verified."
+    fi
+    alsa_create_generation "$ALSA_RUNTIME" || die "The ALSA runtime generation could not be verified."
 }
 
 # Persistent state owns one generated link and identifies the last restart
@@ -529,7 +560,11 @@ alsa_app_read() {
     if ! alsa_dir_ok "${ALSA_RECORD%/*}" || ! alsa_private_file "$ALSA_RECORD" ||
         ! read -r app_nonce app_boot app_phase app_owner app_output extra < "$ALSA_RECORD"; then return 1; fi
     case "$app_nonce" in *[!0-9a-f]*) return 1 ;; esac
-    case "$app_boot" in *[!0-9a-f-]*) return 1 ;; esac
+    case "$app_boot" in
+        g*) alsa_valid_invocation "${app_boot#g}" || return 1 ;;
+        *) case "$app_boot" in *[!0-9a-f-]*) return 1 ;; esac
+           [ "${#app_boot}" = 36 ] || return 1 ;;
+    esac
     record="$app_nonce $app_boot $app_phase"
     if [ "$ALSA_RECORD" = "$ALSA_STORE/record" ]; then
         case "$app_owner" in ssh|"$APP_ID") ;; *) return 1 ;; esac
@@ -538,7 +573,7 @@ alsa_app_read() {
     else
         app_owner=ssh app_output=tv_speaker
     fi
-    [ "${#app_nonce}" = 32 ] && [ "${#app_boot}" = 36 ] && [ -z "$extra" ] &&
+    [ "${#app_nonce}" = 32 ] && [ -z "$extra" ] &&
         [ "$(cat "$ALSA_RECORD")" = "$record" ] || return 1
     case "$app_phase" in prepared|activating|loaded|native|ready|waiting|restoring|restored) ;; *) return 1 ;; esac
     alsa_override="$ALSA_SESSION/override.$app_nonce.conf"
@@ -597,10 +632,30 @@ alsa_stage_recovery() (
     return 1
 )
 
-alsa_boot_id() {
-    read -r boot < "$R/proc/sys/kernel/random/boot_id" || return 1
-    case "$boot" in *[!0-9a-f-]*) return 1 ;; esac
-    [ "${#boot}" = 36 ] && printf '%s\n' "$boot"
+alsa_create_generation() (
+    token=$(alsa_nonce) && alsa_valid_invocation "$token" || return 1
+    umask 077
+    (set -C; printf 'g%s\n' "$token" > "$1/generation")
+)
+
+alsa_boot_generation() (
+    alsa_runtime_ok && alsa_private_file "$ALSA_RUNTIME/lock" &&
+        alsa_private_file "$ALSA_RUNTIME/generation" &&
+        read -r token < "$ALSA_RUNTIME/generation" &&
+        [ "$token" = "g${token#g}" ] && alsa_valid_invocation "${token#g}" &&
+        [ "$(cat "$ALSA_RUNTIME/generation")" = "$token" ] &&
+        printf '%s\n' "$token"
+)
+
+# A regenerated runtime alone must not override signs of a live session.
+alsa_expired_session() {
+    [ "$MODE" = profile ] && [ ! -e "$ALSA_SESSION" ] && [ ! -L "$ALSA_SESSION" ] &&
+        [ "$(sp_mount_layout "$SP_SRC-$app_nonce")" = clear ] &&
+        sp_live && [ -z "$LIVE" ] || return 1
+    if [ -e "$alsa_link" ] || [ -L "$alsa_link" ]; then
+        [ ! -e "$alsa_link" ] && alsa_owned_link "$alsa_override"
+        return
+    fi
 }
 
 alsa_c3_digest() {
@@ -673,7 +728,7 @@ alsa_app_on() {
     secure_data || die "Could not open shared USB Audio data."
     note_prev && [ "$(cat "$PREV")" = "$alsa_previous" ] || die "Could not remember the starting Sound Out."
     app_nonce=$(alsa_nonce) || die "Could not identify this ALSA session."
-    app_boot=$(alsa_boot_id) || die "Could not identify this boot."
+    app_boot=$(alsa_boot_generation) || die "Could not identify this boot."
     app_output=$alsa_previous
     if ! alsa_stage_recovery || ! sync; then die "Could not save the ALSA recovery copy and ownership."; fi
     app_phase=prepared
@@ -754,6 +809,9 @@ alsa_app_resume() {
     if ! alsa_idle_native startup || [ -e "$ALSA_SESSION" ] || [ -L "$ALSA_SESSION" ]; then
         die "ALSA startup requires an inactive native switch and clean runtime."
     fi
+    if [ "$boot" != "$app_boot" ]; then
+        alsa_expired_session || die "The previous ALSA session still has live state."
+    fi
     if [ -e "$alsa_link" ] || [ -L "$alsa_link" ]; then
         # A new boot can leave our link dangling. Preserve the saved route,
         # the consent and the pinned copy while removing that expired link.
@@ -797,7 +855,7 @@ alsa_status_invocation() (
 alsa_app_status() {
     if ! alsa_recovery_pending; then say disabled; return; fi
     if ! alsa_app_read; then say "recovery-needed Invalid ownership record."; return; fi
-    if [ "$(alsa_boot_id 2>/dev/null)" != "$app_boot" ]; then say "recovery-needed Boot changed or could not be verified."; return; fi
+    if [ "$(alsa_boot_generation 2>/dev/null)" != "$app_boot" ]; then say "recovery-needed Boot changed or could not be verified."; return; fi
     if [ "$app_phase" = waiting ] && alsa_startup_read && alsa_app_hook_owned &&
         [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] &&
         [ ! -e "$ALSA_SESSION" ] && [ ! -L "$ALSA_SESSION" ]; then say waiting; return; fi
@@ -821,9 +879,18 @@ alsa_app_status() {
 
 alsa_app_off() {
     alsa_app_read || die "Invalid ALSA ownership record.  Leave it in place for review."
-    boot=$(alsa_boot_id) || die "Could not establish whether the TV rebooted."
     restart=''
-    if [ "$boot" = "$app_boot" ]; then
+    if [ "${1:-}" = legacy ]; then
+        case "$app_boot" in g*) die "This ALSA record does not need legacy boot recovery." ;; esac
+        alsa_expired_session || die "The previous ALSA session still has live state."
+    else
+        case "$app_boot" in g*) ;; *) die "Use alsa-recover-legacy from the updated app or checkout." ;; esac
+        boot=$(alsa_boot_generation) || die "Could not establish whether the TV rebooted."
+        if [ "$boot" != "$app_boot" ]; then
+            alsa_expired_session || die "The previous ALSA session still has live state."
+        fi
+    fi
+    if [ "${1:-}" != legacy ] && [ "$boot" = "$app_boot" ]; then
         case "$app_phase" in
             activating|restoring) restart=uncertain ;;
             loaded|native|ready) restart=needed ;;
@@ -920,14 +987,16 @@ cmd_alsa_app() (
             if alsa_update_busy; then die "Wait for the app update to finish."; fi
             shift
             alsa_app_select "$@" ;;
-        off|reconcile|startup|resume)
-            alsa_lock
+        off|reconcile|startup|resume|legacy)
+            alsa_lock "$1"
             alsa_bound_luna
             alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."
             if [ "$1" = startup ]; then alsa_app_startup_consent; return $?; fi
+            if [ "$1" = legacy ]; then alsa_app_off legacy; return $?; fi
             if [ "$1" != off ]; then
                 alsa_app_read || die "Invalid ALSA ownership record."
-                boot=$(alsa_boot_id) || return 1
+                case "$app_boot" in g*) ;; *) die "Use alsa-recover-legacy from the updated app or checkout." ;; esac
+                boot=$(alsa_boot_generation) || return 1
                 if [ "$1" = resume ]; then
                     [ "$boot" = "$app_boot" ] && [ "$app_phase" = waiting ] ||
                         die "ALSA compatibility is not waiting for the USB device."

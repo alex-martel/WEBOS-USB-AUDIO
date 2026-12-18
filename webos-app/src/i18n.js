@@ -875,6 +875,10 @@
     // The ALSA shell reports the same errors to the app and over SSH.
     [
         [/^ALSA compatibility is not waiting for the USB device\.$/, 'La compatibilidad ALSA no está esperando el dispositivo USB.', 'Совместимость ALSA сейчас не ожидает USB-устройство.'],
+        [/^The ALSA runtime generation could not be verified\.$/, 'No se pudo verificar la sesión del sistema para ALSA.', 'Не удалось проверить метку загрузки ALSA.'],
+        [/^The previous ALSA session still has live state\.$/, 'La sesión ALSA anterior todavía está activa.', 'Предыдущий сеанс ALSA всё ещё активен.'],
+        [/^This ALSA record does not need legacy boot recovery\.$/, 'Este registro ALSA no necesita la recuperación de arranque anterior.', 'Эта запись ALSA не требует восстановления старого формата загрузки.'],
+        [/^Use alsa-recover-legacy from the updated app or checkout\.$/, 'Ejecuta alsa-recover-legacy desde la aplicación actualizada o la copia de desarrollo.', 'Выполните alsa-recover-legacy из обновлённого приложения или копии проекта.'],
         [/^ALSA compatibility is waiting for the approved USB device\.$/, 'La compatibilidad ALSA está esperando el dispositivo USB autorizado.', 'Совместимость ALSA ожидает разрешённое USB-устройство.'],
         [/^ALSA compatibility needs explicit Off on this boot\.$/, 'Desactiva la compatibilidad ALSA manualmente en este inicio.', 'В этом сеансе загрузки отключите совместимость ALSA вручную.'],
         [/^ALSA startup consent saved\.$/, 'Se guardó el permiso para reanudar ALSA al iniciar.', 'Разрешение на запуск ALSA сохранено.'],

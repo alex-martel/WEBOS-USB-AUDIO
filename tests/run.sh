@@ -1727,7 +1727,10 @@ test_alsa_packaged_recovery() {
     OUT=$($SH "$_store/usb-audio.sh" apply 2>&1); RC=$?
     check "same boot leaves the record for explicit Off" has 'needs explicit Off'
     check "same boot preserves the link" test -L "$UA_ROOT/home/root/.asoundrc"
-    printf '00000000-0000-0000-0000-000000000002\n' > "$UA_ROOT/proc/sys/kernel/random/boot_id"
+    "$UA_UMOUNT" -l "$profile_dst"
+    "$UA_UMOUNT" -l "$profile_ram"
+    printf 'false\n' > "$UA_ROOT/.sp-state"
+    alsa_profile_reboot
     OUT=$($SH "$_store/usb-audio.sh" apply 2>&1); RC=$?
     check "pinned recovery copy reconciles after reboot" is "$RC" 0
     check "owned dangling link removed" test ! -L "$UA_ROOT/home/root/.asoundrc"
@@ -1759,6 +1762,42 @@ EOF
     run_app off --accept-audio-restarts
     check "installed entry point refuses linked recovery assets" lacks 'pinned off'
     check "unsafe copy cannot clear recovery" test -f "$_store/record"
+}
+
+test_alsa_legacy_boot_recovery() {
+    alsa_profile_fixture
+    _store="$UA_ROOT/var/lib/webosbrew/usb-audio-alsa"
+    mkdir -p "$_store/alsa" "$UA_ROOT/home/root"
+    chmod 700 "$_store" "$_store/alsa"
+    cat > "$_store/usb-audio.sh" <<'EOF'
+#!/bin/sh
+echo 'old pinned copy ran'
+exit 1
+EOF
+    cp "$ROOT/ua.js" "$_store/"
+    cp "$ROOT/alsa/session.sh" "$ROOT/alsa/compat.sh" "$_store/alsa/"
+    printf '%s %s ready ssh external_arc\n' "$profile_nonce" "$(cat "$UA_ROOT/proc/sys/kernel/random/boot_id")" > "$_store/record"
+    chmod 600 "$_store/record"
+    printf 'A7P 1234:5678 external_arc\n' > "$_store/startup"
+    chmod 600 "$_store/startup"
+    printf '22222222-2222-2222-2222-222222222222\n' > "$UA_ROOT/proc/sys/kernel/random/uuid"
+    ln -s "$UA_ROOT/tmp/ua-alsa/session/override.$profile_nonce.conf" "$UA_ROOT/home/root/.asoundrc"
+    mkdir -p "$(DATA)"
+    printf 'ssh\n' > "$(DATA)/owners"
+    printf '1\n' > "$(DATA)/added"
+    run_profile_helper hook_write /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh /var/lib/webosbrew/usb-audio-alsa/boot.log
+    printf 'true\n' > "$UA_ROOT/.sp-state"
+    run alsa-recover-legacy
+    check "legacy recovery refuses a live native flag" has 'still has live state'
+    check "legacy link retained" test -L "$UA_ROOT/home/root/.asoundrc"
+    printf 'false\n' > "$UA_ROOT/.sp-state"
+    run off --accept-audio-restarts
+    check "current Off handles expired legacy record" is "$RC" 0
+    check "does not hand legacy Off to old pinned code" lacks 'old pinned copy ran'
+    check "owned dangling link removed" test ! -L "$UA_ROOT/home/root/.asoundrc"
+    check "legacy consent and recovery record removed" test ! -e "$_store"
+    check "owned hook removed" test ! -e "$(HOOK)"
+    check "Sound Out retained" is "$(sound)" tv_speaker_external_arc
 }
 
 alsa_playback_fixture() {
@@ -1835,17 +1874,21 @@ EOF
     chmod +x "$T/bin/stat"
     chmod 1777 "$UA_ROOT/tmp"
     printf 'tmpfs %s/tmp tmpfs rw 0 0\n' "$UA_ROOT" >> "$UA_ROOT/proc/mounts"
-    profile_boot=00000000-0000-0000-0000-000000000001
+    profile_boot=g11111111111111111111111111111111
     profile_nonce=aabb1122aabb1122aabbaabb1122aabb
     profile_ram="$UA_ROOT/tmp/usb-audio/webos-profile"
     profile_dst="$UA_ROOT/var/webos-profile"
     profile_record="$(DATA)/alsa-compat"
-    printf '%s\n' "$profile_boot" > "$UA_ROOT/proc/sys/kernel/random/boot_id"
+    printf '00000000-0000-0000-0000-000000000001\n' > "$UA_ROOT/proc/sys/kernel/random/boot_id"
     mkdir -p "$profile_ram"
 }
 
 alsa_profile_mount() {
     mkdir -p "$(DATA)"
+    mkdir -m 700 "$UA_ROOT/tmp/ua-alsa"
+    printf '%s\n' "$profile_boot" > "$UA_ROOT/tmp/ua-alsa/generation"
+    : > "$UA_ROOT/tmp/ua-alsa/lock"
+    chmod 600 "$UA_ROOT/tmp/ua-alsa/generation" "$UA_ROOT/tmp/ua-alsa/lock"
     printf '%s %s native\n' "$profile_nonce" "$profile_boot" > "$profile_record"
     chmod 600 "$profile_record"
     printf 'ssh\n' > "$(DATA)/owners"
@@ -1894,8 +1937,13 @@ EOF
     check "stock warning is retained when unarmed" has "so it stays silent there"
 }
 
+alsa_profile_reboot() {
+    rm -r "$UA_ROOT/tmp/ua-alsa"
+    printf '22222222-2222-2222-2222-222222222222\n' > "$UA_ROOT/proc/sys/kernel/random/uuid"
+}
+
 alsa_profile_finish_after_reboot() {
-    printf '00000000-0000-0000-0000-000000000002\n' > "$UA_ROOT/proc/sys/kernel/random/boot_id"
+    alsa_profile_reboot
     run off --accept-audio-restarts
     check "off succeeds after reboot" is "$RC" 0
     check "recovery record cleared" test ! -e "$profile_record"
@@ -1984,8 +2032,9 @@ recover_profile() {
     alsa_scope() { return 0; }
     alsa_quiet() { return 0; }
     alsa_running() {
-        if [ -f "$R/.audio-restarted" ]; then say "102 after 123 boot pair-after"
-        else say "101 before 100 boot pair-before"; fi
+        gen=$(alsa_boot_generation) || return 1
+        if [ -f "$R/.audio-restarted" ]; then say "102 after 123 $gen pair-after"
+        else say "101 before 100 $gen pair-before"; fi
     }
     alsa_ctl() {
         [ "$1:$2" = restart:audiooutputd.service ] || return 1
@@ -2103,6 +2152,7 @@ t alsa_app_command_guards test_alsa_app_command_guards
 t alsa_output_choice test_alsa_output_choice
 t alsa_packaged_recovery test_alsa_packaged_recovery
 t alsa_packaged_pinned_off test_alsa_packaged_pinned_off
+t alsa_legacy_boot_recovery test_alsa_legacy_boot_recovery
 t alsa_native_passthrough test_alsa_native_passthrough
 t alsa_ambiguous_playback test_alsa_ambiguous_playback
 t usb_playback_with_capture_only test_usb_playback_with_capture_only

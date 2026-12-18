@@ -87,7 +87,7 @@ setup() {
         i=$(cat "$R/invocation")
         pid=$i
         if [ "$pid" = 1 ]; then pid=101; fi
-        printf '%s %032d 123 boot %032d\n' "$pid" "$i" "$(cat "$R/pair-invocation")"
+        printf '%s %032d 123 %s %032d\n' "$pid" "$i" "$(alsa_boot_generation || say none)" "$(cat "$R/pair-invocation")"
     }
     alsa_ctl() {
         case "$1" in
@@ -106,6 +106,7 @@ setup() {
                         app-hook-replaced) printf 'S=%s\nexit 99\n' "$ALSA_SCRIPT" > "$HOOK" ;;
                         app-native-changed) : > "$R/native-live" ;;
                         startup-fallback) if [ -f "$R/rebooted" ]; then printf 'external_arc\n' > "$R/route"; fi ;;
+                        app-generation-changed) printf 'g33333333333333333333333333333333\n' > "$ALSA_RUNTIME/generation" ;;
                     esac
                 fi
                 old=$(cat "$R/invocation")
@@ -313,7 +314,7 @@ run_case() {
     rc=0
     # Keep errexit active inside the child when the parent examines its result.
     set +e
-    (mkdir -m 700 "$ALSA_RUNTIME" && alsa_start A7P 2 "$digest") > "$R/output" 2>&1
+    (alsa_lock && alsa_start A7P 2 "$digest") > "$R/output" 2>&1
     rc=$?
     set -e
     case "$case_name" in
@@ -623,7 +624,7 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     check alsa_scope
     check alsa_quiet
     alsa_old=$(alsa_running)
-    check test "$alsa_old" = "$(printf '101 %032d 123 boot %032d' 1 2)"
+    check test "$alsa_old" = "$(printf '101 %032d 123 none %032d' 1 2)"
     PATH="$R/usr/bin:$PATH"
     timeout() {
         [ -z "${LD_LIBRARY_PATH:-}${LD_PRELOAD:-}${LD_AUDIT:-}" ] || return 1
@@ -828,12 +829,35 @@ activation-restart'
         check test "$(grep -c restart "$R/trace")" = 1
         check missing "$alsa_link"
         check test -f "$ALSA_RECORD"
+        rm -r "$ALSA_RUNTIME"
+        printf '%s\n' 'cdde1122-cdde-1122-cdde-cdde1122cdde' > "$R/proc/sys/kernel/random/uuid"
+        check cmd_alsa_app reconcile
+        check missing "$ALSA_RECORD"
+        check test "$(grep -c restart "$R/trace")" = 1
+        return 0
+    fi
+    if [ "$case_name" = app-generation-changed ]; then
+        if cmd_alsa_app on; then die "A restart across different generations was accepted."; fi
+        check grep -q ' activating ' "$ALSA_RECORD"
+        if cmd_alsa_app off; then die "Accepted live state with a different runtime generation."; fi
+        check expect_trace 'probe
+activation-restart'
+        return 0
+    fi
+    if [ "$case_name" = app-generation-missing ]; then
+        check cmd_alsa_app on
+        rm "$ALSA_RUNTIME/generation"
+        if cmd_alsa_app reconcile || cmd_alsa_app off; then die "Treated a missing token as a reboot."; fi
+        check missing "$ALSA_RUNTIME/generation"
+        check test -L "$alsa_link"
+        check test "$(grep -c restart "$R/trace")" = 1
         return 0
     fi
     if [ "$case_name" = app-prepared ]; then
         secure_data
         app_nonce=$(alsa_nonce)
-        app_boot=$(alsa_boot_id)
+        (alsa_lock)
+        app_boot=$(alsa_boot_generation)
         app_owner=$APP_ID app_output=external_arc
         check alsa_stage_recovery
         check cmd_alsa_app off
@@ -844,7 +868,8 @@ activation-restart'
     if [ "$case_name" = app-prepared-link ]; then
         secure_data
         app_nonce=$(alsa_nonce)
-        app_boot=$(alsa_boot_id)
+        (alsa_lock)
+        app_boot=$(alsa_boot_generation)
         app_owner=$APP_ID app_output=external_arc
         check alsa_stage_recovery
         check mkdir -m 700 -p "$ALSA_SESSION"
@@ -923,7 +948,7 @@ watch-start'
         app-reboot)
             rm -r "$ALSA_RUNTIME"
             rm "$R/mounted"
-            printf '%s\n' '00000000-0000-0000-0000-000000000002' > "$R/proc/sys/kernel/random/boot_id"
+            printf '%s\n' 'cdde1122-cdde-1122-cdde-cdde1122cdde' > "$R/proc/sys/kernel/random/uuid"
             printf 'external_arc\n' > "$R/route"
             check test -L "$alsa_link"
             check test "$(alsa_app_status)" = 'recovery-needed Boot changed or could not be verified.'
@@ -981,7 +1006,7 @@ watch-start'
     check test -f "$ALSA_RUNTIME/lock"
 )
 
-for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route \
+for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route app-generation-changed app-generation-missing \
     app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
     app-reboot app-shared-deleted app-mixed app-updating app-conflict app-foreign-hook app-hook-replaced \
     app-native-changed app-probe-fails app-usb-start app-speaker-start app-replaced-link app-other-owner app-restore-uncertain; do
@@ -1011,7 +1036,7 @@ for situation in earc usb fallback absent different native ambiguous foreign-lin
         saved_startup=$(cat "$ALSA_STORE/startup")
         rm -r "$ALSA_RUNTIME"
         rm "$R/mounted"
-        printf '00000000-0000-0000-0000-000000000002\n' > "$R/proc/sys/kernel/random/boot_id"
+        printf 'cdde1122-cdde-1122-cdde-cdde1122cdde\n' > "$R/proc/sys/kernel/random/uuid"
         : > "$R/rebooted"
         : > "$R/trace"
         case "$situation" in
@@ -1068,6 +1093,21 @@ watch-start'
             usb) check test "$(sound_get)" = usb_speaker ;;
             *) check test "$(sound_get)" = external_arc ;;
         esac
+        if [ "$situation" = earc ]; then
+            # A second actual boot can still report the same kernel ID.
+            check test "$(cat "$R/proc/sys/kernel/random/boot_id")" = 00000000-0000-0000-0000-000000000001
+            rm -r "$ALSA_RUNTIME"
+            rm "$R/mounted"
+            printf 'eeff1122-eeff-1122-eeff-eeff1122eeff\n' > "$R/proc/sys/kernel/random/uuid"
+            : > "$R/trace"
+            check cmd_alsa_app reconcile
+            check cmd_alsa_app reconcile
+            check test "$(alsa_app_status)" = armed
+            check expect_trace 'probe
+activation-restart
+profile-on
+watch-start'
+        fi
         check cmd_alsa_app off
         check missing "$ALSA_STORE/startup"
     ) || exit 1
