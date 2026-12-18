@@ -113,7 +113,7 @@ setup() {
                     [ "$(cat "$ALSA_SESSION/gate.conf")" = '!ua_alsa_gate {}' ] &&
                         [ -L "$alsa_link" ] &&
                         [ ! -f "$R/fail-activation" ] || return 1
-                    if [ -f "$R/app-test" ]; then grep -Eq ' activating( |$)' "$ALSA_RECORD" || return 1; fi
+                    grep -Eq ' activating( |$)' "$ALSA_RECORD" || return 1
                     case "$case_name" in
                         app-hook-replaced) printf 'S=%s\nexit 99\n' "$ALSA_SCRIPT" > "$HOOK" ;;
                         app-native-changed) : > "$R/native-live" ;;
@@ -159,9 +159,7 @@ setup() {
     }
     alsa_endpoint() {
         [ "$(alsa_find_index)" = "$alsa_index" ] || return 1
-        if [ -f "$R/app-test" ]; then
-            if [ -f "$R/native-tuple" ]; then printf 'native\n'; else printf 'convert\n'; fi
-        fi
+        if [ -f "$R/native-tuple" ]; then printf 'native\n'; else printf 'convert\n'; fi
         cat "$R/endpoint" "$R/interface"
     }
     sound_get() { cat "$R/route"; }
@@ -178,9 +176,7 @@ setup() {
     sp_on() {
         record profile-on
         case "$case_name" in app-interrupted-native) exit 130 ;; esac
-        if [ -f "$R/app-test" ]; then
-            grep -Eq ' native( |$)' "$ALSA_RECORD" && [ -f "$ADDED" ] && [ "$(owners)" = "$APP_ID" ] || return 1
-        fi
+        grep -Eq ' native( |$)' "$ALSA_RECORD" && [ -f "$ADDED" ] && [ "$(owners)" = "$APP_ID" ] || return 1
         grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
         : > "$R/mounted"
     }
@@ -195,9 +191,7 @@ setup() {
         shift
         [ "$1:$2:$3:$4" = "udevadm:trigger:--action=add:$R/sys/devices/trial/interface" ] || return 1
         record rediscover
-        if [ -f "$R/app-test" ]; then
-            grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
-        fi
+        grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
         case "$case_name:$(test ! -f "$R/rebooted" || say rebooted)" in
             app-restart-fallback:|startup-fallback:rebooted) ;;
             startup-later-choice:rebooted) printf 'external_optical\n' > "$R/route" ;;
@@ -475,7 +469,6 @@ printf 'ok   stock_runtime\n'
 
 setup_app() {
     setup "$1"
-    : > "$R/app-test"
     ALSA_STORE="$R/alsa-recovery"
     ALSA_SCRIPT="/alsa-recovery/usb-audio.sh"
     ALSA_OLD_RECORD=$ALSA_RECORD

@@ -1719,14 +1719,11 @@ test_alsa_output_choice() {
 
 test_alsa_packaged_recovery() {
     alsa_profile_fixture
-    alsa_profile_mount bound
+    alsa_profile_mount bound org.ohmybahgosh.usbaudio
     _store="$UA_ROOT/var/lib/webosbrew/usb-audio-alsa"
     mkdir "$_store/alsa" "$UA_ROOT/home" "$UA_ROOT/home/root"
     cp "$ROOT/usb-audio.sh" "$ROOT/ua.js" "$_store/"
     cp "$ROOT/alsa/session.sh" "$ROOT/alsa/compat.sh" "$_store/alsa/"
-    printf '%s %s native org.ohmybahgosh.usbaudio tv_speaker_external_arc\n' \
-        "$profile_nonce" "$profile_boot" > "$_store/record"
-    chmod 600 "$_store/record"
     ln -s "$UA_ROOT/tmp/ua-alsa/session/override.$profile_nonce.conf" "$UA_ROOT/home/root/.asoundrc"
     run_profile_helper hook_write /var/lib/webosbrew/usb-audio-alsa/usb-audio.sh /var/lib/webosbrew/usb-audio-alsa/boot.log
     check "recovery hook created" is "$RC" 0
@@ -1907,13 +1904,24 @@ alsa_profile_mount() {
     : > "$UA_ROOT/tmp/ua-alsa/lock"
     chmod 600 "$UA_ROOT/tmp/ua-alsa/generation" "$UA_ROOT/tmp/ua-alsa/lock"
     mkdir -m 700 "${profile_record%/*}"
-    printf '%s %s native ssh tv_speaker_external_arc\n' "$profile_nonce" "$profile_boot" > "$profile_record"
+    printf '%s %s native %s tv_speaker_external_arc\n' "$profile_nonce" "$profile_boot" "${2:-ssh}" > "$profile_record"
     chmod 600 "$profile_record"
-    printf 'ssh\n' > "$(DATA)/owners"
+    printf '%s\n' "${2:-ssh}" > "$(DATA)/owners"
     printf '1\n' > "$(DATA)/added"
     printf 'tv_speaker_external_arc\n' > "$(DATA)/prev-output"
     "$UA_MOUNT" -t tmpfs -o rw "usb-audio-profile-$profile_nonce" "$profile_ram"
     if [ "$1" = bound ]; then "$UA_MOUNT" -o bind "$profile_ram" "$profile_dst"; fi
+}
+
+alsa_profile_link() {
+    _session="$UA_ROOT/tmp/ua-alsa/session"
+    _override="$_session/override.$profile_nonce.conf"
+    mkdir -p "$UA_ROOT/home/root"
+    mkdir -m 700 "$_session"
+    sh "$ROOT/alsa/compat.sh" config A7P "$_session/gate.conf" > "$_override"
+    sh "$ROOT/alsa/compat.sh" disarm > "$_session/gate.conf"
+    chmod 600 "$_override" "$_session/gate.conf"
+    ln -s "$_override" "$UA_ROOT/home/root/.asoundrc"
 }
 
 test_alsa_armed_report() {
@@ -1922,18 +1930,12 @@ test_alsa_armed_report() {
     plug
     sed 's/S16_LE/S24_3LE/g' "$FIX/stream0-usb" > "$UA_ROOT/proc/asound/card2/stream0"
     printf 'true\n' > "$UA_ROOT/.sp-state"
-    _session="$UA_ROOT/tmp/ua-alsa/session"
-    mkdir -p "$UA_ROOT/home/root"
-    mkdir -p "$_session"
-    chmod 700 "$UA_ROOT/tmp/ua-alsa" "$_session"
-    _override="$_session/override.$profile_nonce.conf"
+    alsa_profile_link
     _output_id=11111111111111111111111111111111
     _pair_id=22222222222222222222222222222222
-    sh "$ROOT/alsa/compat.sh" config A7P "$_session/gate.conf" > "$_override"
     sh "$ROOT/alsa/compat.sh" authorize "$_output_id" A7P > "$_session/gate.conf"
     printf 'A7P %s %s auto\n' "$_output_id" "$_pair_id" > "$_session/armed"
-    chmod 600 "$_override" "$_session/gate.conf" "$_session/armed"
-    ln -s "$_override" "$UA_ROOT/home/root/.asoundrc"
+    chmod 600 "$_session/armed"
     cat > "$T/bin/systemctl" <<'EOF'
 #!/bin/sh
 case "$1:$2" in
@@ -2089,15 +2091,7 @@ test_alsa_profile_recover_propagated() {
     cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
     alsa_profile_mount bound
     printf 'external_arc\n' > "$UA_ROOT/.sound"
-    _session="$UA_ROOT/tmp/ua-alsa/session"
-    mkdir -p "$_session" "$UA_ROOT/home/root" "$UA_ROOT/usr/share/alsa"
-    chmod 700 "$UA_ROOT/tmp/ua-alsa" "$_session"
-    printf '# stock fixture\n' > "$UA_ROOT/usr/share/alsa/alsa.conf"
-    _override="$_session/override.$profile_nonce.conf"
-    sh "$ROOT/alsa/compat.sh" config A7P "$_session/gate.conf" > "$_override"
-    sh "$ROOT/alsa/compat.sh" disarm > "$_session/gate.conf"
-    chmod 600 "$_override" "$_session/gate.conf"
-    ln -s "$_override" "$UA_ROOT/home/root/.asoundrc"
+    alsa_profile_link
     export FAKE_PROFILE_DETACH_PEERS=1
     run_profile_helper recover_profile
     check "same-boot Off recovers the retained session" is "$RC" 0
