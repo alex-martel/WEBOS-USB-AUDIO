@@ -2337,13 +2337,5 @@ case "${1:-status}" in
     update-status) update_status ;;
     changes) changes "${2:-}" ;;
     version) say "$VERSION" ;;
-    alsa-session)
-        [ -f "$HERE/alsa/trial.sh" ] && [ -f "$HERE/alsa/session.sh" ] && [ -f "$HERE/alsa/compat.sh" ] ||
-            die "The experimental controller requires a development checkout."
-        # shellcheck source=alsa/trial.sh
-        . "$HERE/alsa/trial.sh"
-        shift
-        cmd_alsa_session "$@"
-        ;;
     *) die "Usage: sh usb-audio.sh status|check|on|off|use|test|report|apply|output|feeds|find-feed|measure|volume|set|update-check|update-install|update-status|changes|version" ;;
 esac

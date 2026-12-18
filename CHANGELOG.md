@@ -4,18 +4,9 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 ## [Unreleased]
 
-- Added a developer probe and an experimental manual session for native USB playback with ALSA format conversion.
-- The experimental session preflight recognizes the reviewed LG C3 stock audio layout.
-- The experimental C3 preflight handles overlay-mounted libraries and the stock SSH library search path.
-- The experimental session allows idle USB playback and reports the first verified running PCM once.
-- The experimental session keeps format conversion available for matching USB playback opens across reconnects.
-- The experimental controller uses a private directory under `/tmp` so changes to `/run` permissions do not block preflight.
-- Added explicit ALSA compatibility enable, status, Off and recovery commands for the reviewed C3 from a development checkout.
-- Explicit ALSA activation discovers the USB playback endpoint, leaves native-compatible playback on the stock path, and lets ALSA negotiate the hardware parameters when conversion is needed.
-- Packaged the explicit ALSA commands and added an independent Off recovery copy.  The app updater requires ALSA compatibility to be off before installing an update.
-- The app's Output chooser offers Automatic, Native LG, experimental ALSA compatibility, and Speakers + USB.  ALSA activation and restoration ask before restarting audio, and recovery stays available when USB sound is off.
-- A stale or incomplete ALSA session shows **Restore stock audio** in place of the USB sound toggle.
-- Added opt-in ALSA compatibility startup resume.  When the approved USB device is absent, conversion waits for explicit resume.
+- Added experimental Native LG with ALSA compatibility for reviewed C3 systems.  Compatible USB devices use stock Native LG.  Format conversion and recovery ask before restarting audio.
+- Compatibility keeps the current Sound Out on manual activation.  Opt-in startup restores the saved route and waits for explicit resume if the approved USB device is absent.
+- Added a standalone playback probe and a pinned recovery copy for use after an external update or uninstall.
 
 ## [1.3.0] - 2026-12-15
 

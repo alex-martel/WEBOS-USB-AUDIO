@@ -107,20 +107,23 @@ alsa_scope() (
         fields=$(alsa_ctl show "$unit" --all -p FragmentPath -p DropInPaths -p NeedDaemonReload \
             -p RequiredBy -p Requires -p BoundBy -p ConsistsOf -p PropagatesStopTo \
             -p ExecStartPre -p ExecStartPost -p ExecStop -p ExecStopPost \
-            -p Type -p Restart -p Environment -p ExecStart) || return 1
+            -p Environment -p ExecStart) || return 1
         case "$(printf '%s\n' "$fields" | sed -n 's/^FragmentPath=//p')" in
             "/lib/systemd/system/$unit"|"/usr/lib/systemd/system/$unit"|"/etc/systemd/system/$unit") ;;
             *) return 1 ;;
         esac
-        for field in DropInPaths= BoundBy= ConsistsOf= PropagatesStopTo= NeedDaemonReload=no Type=simple Restart=on-failure; do
+        for field in DropInPaths= BoundBy= ConsistsOf= PropagatesStopTo= NeedDaemonReload=no; do
             printf '%s\n' "$fields" | grep -Fxq "$field" || return 1
         done
         if printf '%s\n' "$fields" | grep -qE '^(ExecStartPre|ExecStartPost|ExecStop|ExecStopPost)=.+'; then
             return 1
         fi
         if [ "$unit" = "$alsa_unit" ]; then
-            if ! printf '%s\n' "$fields" | grep -Fxq RequiredBy=audiod.service ||
-                ! printf '%s\n' "$fields" | grep -Fxq "Environment=LD_PRELOAD=$alsa_preload"; then return 1; fi
+            printf '%s\n' "$fields" | grep -Fxq RequiredBy=audiod.service || return 1
+            case "$(printf '%s\n' "$fields" | grep '^Environment=')" in
+                'Environment='|"Environment=LD_PRELOAD=$alsa_preload") ;;
+                *) return 1 ;;
+            esac
             expected='path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd'
         else
             printf '%s\n' "$fields" | grep -qx RequiredBy= || return 1
@@ -167,15 +170,18 @@ alsa_running() (
         [ "$proc/root$ALSA_RUNTIME" -ef "$ALSA_RUNTIME" ] || return 1
     fi
     lib=$(alsa_library) || return 1
-    preload=$(readlink -f "$R$alsa_preload") || return 1
-    case "$preload" in "$R/usr/lib"/libsystrim.so.3|"$R/usr/lib"/libsystrim.so.3.*) ;; *) return 1 ;; esac
-    alsa_map_matches "$proc/maps" libasound.so "$lib" &&
-    alsa_map_matches "$proc/maps" libsystrim.so "$preload" || return 1
+    alsa_map_matches "$proc/maps" libasound.so "$lib" || return 1
     expected=$(printf '%s\n' HOME=/home/root "INVOCATION_ID=$invocation")
-    case "$(tr '\000' '\n' < "$proc/environ" | LC_ALL=C sort |
-             grep -E '^(HOME|INVOCATION_ID|LD_[A-Za-z0-9_]+|XDG_CONFIG_HOME|ALSA_[A-Za-z0-9_]+)=')" in
+    environment=$(tr '\000' '\n' < "$proc/environ" | LC_ALL=C sort |
+        grep -E '^(HOME|INVOCATION_ID|LD_[A-Za-z0-9_]+|XDG_CONFIG_HOME|ALSA_[A-Za-z0-9_]+)=')
+    case "$environment" in
+        "$expected"|"$(printf '%s\n' "$expected" "LD_LIBRARY_PATH=$alsa_bsp_paths")") ;;
         "$(printf '%s\n' "$expected" "LD_PRELOAD=$alsa_preload")"|\
-        "$(printf '%s\n' "$expected" "LD_LIBRARY_PATH=$alsa_bsp_paths" "LD_PRELOAD=$alsa_preload")") ;;
+        "$(printf '%s\n' "$expected" "LD_LIBRARY_PATH=$alsa_bsp_paths" "LD_PRELOAD=$alsa_preload")")
+            preload=$(readlink -f "$R$alsa_preload") || return 1
+            case "$preload" in "$R/usr/lib"/libsystrim.so.3|"$R/usr/lib"/libsystrim.so.3.*) ;; *) return 1 ;; esac
+            alsa_map_matches "$proc/maps" libsystrim.so "$preload" || return 1
+            ;;
         *) return 1 ;;
     esac
     start=$(sed 's/.*) //' "$proc/stat" | awk '{print $20}') || return 1
@@ -204,11 +210,16 @@ alsa_quiet() (
             { field[$1] = $2 }
             END {
                 since = field["ActiveEnterTimestampMonotonic"]
-                if (field["ActiveState"] != "active" ||
-                    field["StartLimitIntervalUSec"] != "10s" ||
-                    field["StartLimitBurst"] + 0 < 3 ||
+                interval = field["StartLimitIntervalUSec"]
+                burst = field["StartLimitBurst"]
+                if (field["ActiveState"] != "active" || burst !~ /^[0-9]+$/ ||
                     since !~ /^[1-9][0-9]*$/ || since > now) exit 1
-                wait = 11 - int((now - since) / 1000000)
+                if (interval == "0") seconds = 0
+                else if (interval ~ /^[0-9]+ms$/) seconds = (interval + 999) / 1000
+                else if (interval ~ /^[0-9]+s$/) seconds = interval + 0
+                else exit 1
+                if (seconds > 30) exit 1
+                wait = (seconds && burst) ? int(seconds) + 1 - int((now - since) / 1000000) : 0
                 print (wait > 0 ? wait : 0)
             }') || return 1
         if [ "$wait" -gt "$delay" ]; then delay=$wait; fi
@@ -336,7 +347,7 @@ alsa_find_index() {
 
 alsa_endpoint() {
     [ "$(alsa_find_index)" = "$alsa_index" ] &&
-        sh "$alsa_compat" endpoint "$alsa_card" "$alsa_index" "${alsa_negotiation:-fixed}"
+        sh "$alsa_compat" endpoint "$alsa_card" "$alsa_index" auto
 }
 
 alsa_endpoint_key() (
@@ -385,34 +396,25 @@ EOF_NEW
 
 alsa_preflight() {
     alsa_card=$1 alsa_index=$2
-    case "$3" in ''|*[!0-9a-f]*) die "A reviewed ALSA master config digest is required." ;; esac
-    [ "${#3}" = 64 ] || die "A reviewed ALSA master config digest is required."
-    if alsa_legacy_present; then die "Legacy ALSA recovery state found under /run.  Review it before starting a new session."; fi
     [ ! -e "$ALSA_SESSION" ] && [ ! -L "$ALSA_SESSION" ] || die "An ALSA session needs restoration."
     alsa_digest=$3
     alsa_stock_matches ||
         die "The ALSA master configuration does not have the independently reviewed digest."
     alsa_config_clear || die "The stock ALSA paths are unavailable or custom ALSA configuration exists."
-    alsa_previous=external_arc
-    if [ "${alsa_negotiation:-fixed}" = auto ]; then
-        alsa_previous=$(sound_get)
-        case "$alsa_previous" in
-            ''|*[!A-Za-z0-9_]*|*usb*)
-                if [ "${4:-}" != startup ] || [ "$alsa_previous" != usb_speaker ] ||
-                    [ "$startup_route" != usb_speaker ]; then die "Select a working non-USB Sound Out first."; fi
-                ;;
-        esac
-    fi
+    alsa_previous=$(sound_get)
+    case "$alsa_previous" in
+        ''|*[!A-Za-z0-9_]*|*usb*)
+            if [ "${4:-}" != startup ] || [ "$alsa_previous" != usb_speaker ] ||
+                [ "$startup_route" != usb_speaker ]; then die "Select a working non-USB Sound Out first."; fi
+            ;;
+    esac
     alsa_idle_native "${4:-}" || die "Start with native USB and the copier off, no shared users, and the starting Sound Out still selected."
     alsa_preflight_services "${4:-}" || die "The stock audio service or restart scope could not be verified."
     if ! alsa_player=$(command -v aplay) || ! alsa_loader=$(alsa_player_loader "$alsa_player"); then
         die "The stock player could not be verified against the audio service's libasound."
     fi
     alsa_target=$(alsa_endpoint) || die "The USB playback endpoint does not match the trial layout."
-    if [ "${alsa_negotiation:-fixed}" = auto ] && [ "${alsa_target%%'
-'*}" != convert ]; then
-        die "The endpoint no longer needs playback conversion."
-    fi
+    case "$alsa_target" in convert*) ;; *) die "The endpoint no longer needs playback conversion." ;; esac
 }
 
 alsa_preflight_services() {
@@ -427,12 +429,11 @@ alsa_stock_matches() { alsa_hash_matches "$alsa_stock" "$alsa_digest"; }
 
 alsa_check_start() {
     alsa_preflight "$@"
-    if ! sh "$alsa_compat" probe-with-loader "$alsa_card" "$alsa_index" "$alsa_loader" "$alsa_player" "${alsa_negotiation:-fixed}"; then
+    if ! sh "$alsa_compat" probe-with-loader "$alsa_card" "$alsa_index" "$alsa_loader" "$alsa_player" auto; then
         die "The standalone conversion probe failed."
     fi
-    if ! alsa_quiet || [ "$(alsa_running)" != "$alsa_old" ] || ! alsa_scope ||
-        [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "${4:-}" ||
-        ! alsa_stock_matches || ! alsa_config_clear; then
+    if ! alsa_quiet || [ "$(alsa_running)" != "$alsa_old" ] ||
+        [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "${4:-}"; then
         die "The services, configuration, output or endpoint changed during preflight."
     fi
     alsa_checked_key=$(alsa_endpoint_key "$alsa_target" 2>/dev/null) || alsa_checked_key=''
@@ -479,7 +480,7 @@ EOF_ACTIVE
         die "The startup USB endpoint changed."
     fi
     if [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "$@" || ! alsa_owned_link "$alsa_override" ||
-        ! alsa_gate authorize "$alsa_invocation" "$alsa_card" "${alsa_negotiation:-fixed}" ||
+        ! alsa_gate authorize "$alsa_invocation" "$alsa_card" auto ||
         ! alsa_invocations_match "$alsa_active"; then
         die "Activation changed before the native USB switch."
     fi
@@ -730,7 +731,6 @@ alsa_app_select() {
     if [ "$#" -gt 0 ] && [ "$1:$2" != "$alsa_card:$alsa_index" ]; then
         die "The requested card does not match the detected USB playback endpoint."
     fi
-    alsa_negotiation=auto
     selected=$(alsa_endpoint) || die "Could not establish the USB playback capabilities."
     if [ "${selected%%'
 '*}" = native ]; then
@@ -789,7 +789,7 @@ alsa_app_arm() {
     if ! alsa_invocations_match "$alsa_active"; then
         die "An audio service changed during USB rediscovery."
     fi
-    write_file "$ALSA_SESSION/armed" "$alsa_card $alsa_invocation $alsa_pair_invocation $alsa_negotiation" ||
+    write_file "$ALSA_SESSION/armed" "$alsa_card $alsa_invocation $alsa_pair_invocation auto" ||
         die "Could not record the active ALSA gate."
     if [ -n "$alsa_checked_key" ] && [ "$(alsa_endpoint_key "$alsa_target" 2>/dev/null)" = "$alsa_checked_key" ]; then
         printf '%s\n' "$alsa_checked_key" > "$ALSA_SESSION/target" || return 1
@@ -814,7 +814,6 @@ alsa_app_startup_consent() {
         [ -e "$ALSA_STORE/startup" ] || [ -L "$ALSA_STORE/startup" ]; then
         die "Start a new verified ALSA session before granting startup consent."
     fi
-    alsa_negotiation=auto
     alsa_index=$(alsa_find_index) && alsa_card=$(cat "$ASOUND/card$alsa_index/id") &&
         snapshot=$(alsa_endpoint) && key=$(alsa_endpoint_key "$snapshot") &&
         alsa_private_file "$ALSA_SESSION/target" && [ "$(cat "$ALSA_SESSION/target")" = "$key" ] ||
@@ -867,7 +866,6 @@ alsa_app_resume() {
         return 0
     fi
     alsa_card=$(cat "$ASOUND/card$alsa_index/id") || die "Could not read the USB playback card ID."
-    alsa_negotiation=auto
     snapshot=$(alsa_endpoint) || die "Could not establish the USB playback capabilities."
     if [ "$(alsa_endpoint_key "$snapshot")" != "$startup_card $startup_usb" ]; then
         die "The connected USB device does not match startup consent."

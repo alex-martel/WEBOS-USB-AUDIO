@@ -334,7 +334,7 @@ On the C3, the experimental backend played directly to a USB headset that needs 
 
 Use **USB sound** to turn off armed compatibility.  When compatibility is stale or needs recovery, the row changes to **Restore stock audio** until recovery succeeds.  Restore before changing to another output or installing an app update.  If an external uninstall or update removes the app, Off is still available from the recovery copy.
 
-While compatibility is armed, **More → Resume ALSA compatibility at startup** grants separate restart permission.  Startup checks the approved USB device and leaves Sound Out to LG.  If the device is absent, connect it and choose **Resume ALSA compatibility**.  The owner validated packaged manual activation, playback, reconnect and Off on the C3.  Startup resume still needs hardware validation.  See the [C3 results, validation procedure and recovery commands](alsa/README.md).
+While compatibility is armed, **More → Resume ALSA compatibility at startup** grants separate restart permission.  Activation keeps the current Sound Out.  Startup checks the approved USB device and restores the saved Sound Out when available.  If the device is absent, the TV keeps a working non-USB output.  Connect the device and choose **Resume ALSA compatibility**.  The owner validated packaged manual playback, reconnect and Off, and startup with eARC selected on the C3.  Immediate USB availability and startup with USB selected await validation with the revised routing.  See the [C3 results, validation procedure and recovery commands](alsa/README.md).
 
 ## FAQ
 

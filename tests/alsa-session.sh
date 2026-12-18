@@ -13,8 +13,8 @@ record() { printf '%s\n' "$*" >> "$R/trace"; }
 alsa_recovery_pending() { [ -e "$ALSA_RECORD" ] || [ -L "$ALSA_RECORD" ]; }
 
 load_controller() {
-    # shellcheck source=alsa/trial.sh
-    . "$HERE/alsa/trial.sh"
+    # shellcheck source=alsa/session.sh
+    . "$HERE/alsa/session.sh"
 }
 
 # Exercise the production hook and route helpers without starting the app CLI.
@@ -92,14 +92,14 @@ setup() {
     alsa_ctl() {
         case "$1" in
             restart)
-                if [ -f "$ALSA_SESSION/restoring" ] || grep -Eq ' restoring( |$)' "$ALSA_RECORD" 2>/dev/null; then
+                if grep -Eq ' restoring( |$)' "$ALSA_RECORD" 2>/dev/null; then
                     record restore-restart
                     [ ! -e "$alsa_link" ] && [ ! -L "$alsa_link" ] || return 1
-                    [ "$case_name" != restore-fails ] && [ ! -f "$R/fail-restore" ] || return 1
+                    [ ! -f "$R/fail-restore" ] || return 1
                 else
                     record activation-restart
                     [ "$(cat "$ALSA_SESSION/gate.conf")" = '!ua_alsa_gate {}' ] &&
-                        [ -L "$alsa_link" ] && [ "$case_name" != restart-fails ] &&
+                        [ -L "$alsa_link" ] &&
                         [ ! -f "$R/fail-activation" ] || return 1
                     if [ -f "$R/app-test" ]; then grep -Eq ' activating( |$)' "$ALSA_RECORD" || return 1; fi
                     case "$case_name" in
@@ -158,15 +158,13 @@ setup() {
     watch_pid() { return 1; }
     sp_on() {
         record profile-on
-        case "$case_name" in interrupted|app-interrupted-native) exit 130 ;; esac
+        case "$case_name" in app-interrupted-native) exit 130 ;; esac
         if [ -f "$R/app-test" ]; then
             grep -Eq ' native( |$)' "$ALSA_RECORD" && [ -f "$ADDED" ] && [ "$(owners)" = "$APP_ID" ] || return 1
         fi
-        grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" &&
-            [ "$case_name" != profile-fails ] || return 1
+        grep -Fq "i$(printf '%032d' "$(cat "$R/invocation")") {" "$ALSA_SESSION/gate.conf" || return 1
         : > "$R/mounted"
     }
-    sp_off() { rm -f "$R/mounted"; record profile-off; }
     owners() { if [ -f "$OWNERS" ]; then cat "$OWNERS"; fi; }
     copying() { return 1; }
     copy_pid() { return 1; }
@@ -205,239 +203,11 @@ check() {
 missing() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 expect_trace() { [ "$(cat "$R/trace")" = "$1" ]; }
 
-pcm_fixture() {
-    pcm="$ASOUND/card${5:-2}/pcm0p/sub0"
-    mkdir -p "$pcm"
-    printf 'state: RUNNING\nowner_pid   : %s\n' "$1" > "$pcm/status"
-    printf 'access: MMAP_INTERLEAVED\nformat: %s\nchannels: %s\nrate: %s (%s/1)\n' \
-        "$2" "$3" "$4" "$4" > "$pcm/hw_params"
-}
-
-trace_recovery='probe
-activation-restart
-profile-on
-rediscover
-handback external_arc
-profile-off
-restore-restart'
-
-run_case() {
-    case_name=$1
-    setup "$case_name"
-    case "$case_name" in
-        success|restore-fails) alsa_monitor() { record monitor; } ;;
-        manual-route)
-            alsa_monitor() { printf 'tv_speaker\n' > "$R/route"; }
-            ;;
-        disconnect|reconnect|renumber|replacement|ambiguous|restart-detached|pair-restart-detached)
-            pcm_fixture 2 S24_3LE 2 48000
-            samples=0
-            sleep() {
-                samples=$((samples + 1))
-                gate="$ALSA_SESSION/gate.conf"
-                case "$samples" in
-                    1)
-                        cp "$gate" "$R/starting-gate"
-                        starting_inode=$(stat -c %i "$gate")
-                        : > "$R/index"
-                        printf 'external_arc\n' > "$R/route"
-                        ;;
-                    2)
-                        case "$case_name" in
-                            reconnect) printf '2\n' > "$R/index" ;;
-                            renumber)
-                                printf '7\n' > "$R/index"
-                                pcm_fixture 2 S24_3LE 2 48000 7
-                                printf 'A7P\n' > "$ASOUND/card7/id"
-                                ;;
-                            replacement)
-                                printf '2\n' > "$R/index"
-                                printf 'OtherUSB\n' > "$ASOUND/card2/id"
-                                pcm_fixture 99 S16_LE 2 48000
-                                ;;
-                            ambiguous) printf '2\n3\n' > "$R/index" ;;
-                            restart-detached) printf '3\n' > "$R/invocation" ;;
-                            pair-restart-detached) printf '3\n' > "$R/pair-invocation" ;;
-                        esac
-                        case "$case_name" in reconnect|renumber|replacement|ambiguous)
-                            # LG selects USB naturally after enumeration.
-                            printf 'usb_speaker\n' > "$R/route"
-                        esac
-                        ;;
-                    3)
-                        case "$case_name" in reconnect|renumber|replacement|ambiguous)
-                            check test "$(sound_get)" = usb_speaker ;;
-                            *) check test "$(sound_get)" = external_arc ;;
-                        esac
-                        ;;
-                esac
-                check cmp -s "$gate" "$R/starting-gate"
-                check test "$(stat -c %i "$gate")" = "$starting_inode"
-                if [ "$samples" -lt 5 ]; then printf '909.00 0.00\n'
-                else printf '910.00 0.00\n'; fi > "$R/proc/uptime"
-            }
-            ;;
-        pcm-idle)
-            samples=0
-            sleep() {
-                samples=$((samples + 1))
-                case "$samples" in
-                    1) pcm_fixture 99 S16_LE 1 44100; printf 'closed\n' > "$pcm/status" ;;
-                    2) printf 'state: SETUP\nowner_pid: 99\n' > "$pcm/status" ;;
-                    3) printf 'state: PREPARED\nowner_pid: 99\n' > "$pcm/status" ;;
-                    4) printf 'state: RUNNING\n' > "$pcm/status"; printf 'closed\n' > "$pcm/hw_params" ;;
-                    5) printf 'state: XRUN\nowner_pid: 99\n' > "$pcm/status" ;;
-                esac
-                printf '%s\n' "$samples" > "$R/samples"
-                if [ "$samples" -lt 9 ]; then printf '909.00 0.00\n'
-                else printf '910.00 0.00\n'; fi > "$R/proc/uptime"
-            }
-            ;;
-        pcm-valid|pcm-thread-owner|pcm-bad-rate)
-            owner=2
-            if [ "$case_name" = pcm-thread-owner ]; then
-                owner=42
-                mkdir -p "$R/proc/2/task/$owner"
-            fi
-            pcm_fixture "$owner" S24_3LE 2 48000
-            samples=0
-            sleep() {
-                samples=$((samples + 1))
-                if [ "$case_name" = pcm-bad-rate ]; then pcm_fixture 2 S24_3LE 2 44100; fi
-                if [ "$samples" -lt 2 ]; then printf '909.00 0.00\n'
-                else printf '910.00 0.00\n'; fi > "$R/proc/uptime"
-            }
-            ;;
-        pcm-wrong-owner) pcm_fixture 99 S24_3LE 2 48000 ;;
-        pcm-bad-format) pcm_fixture 2 S16_LE 2 48000 ;;
-        pcm-bad-channels) pcm_fixture 2 S24_3LE 1 48000 ;;
-        dangling) ln -s "$R/unrelated" "$alsa_link" ;;
-        user-config) printf 'user config\n' > "$alsa_link" ;;
-        scope-changed) : > "$R/bad-scope" ;;
-    esac
-    rc=0
-    # Keep errexit active inside the child when the parent examines its result.
-    set +e
-    (alsa_lock && alsa_start A7P 2 "$digest") > "$R/output" 2>&1
-    rc=$?
-    set -e
-    case "$case_name" in
-        success)
-            check test "$rc" = 0
-            expected=$(printf '%s\n' "$trace_recovery" | awk '{print} $0=="rediscover" {print "monitor"}')
-            check expect_trace "$expected"
-            ;;
-        unexpected-restart|udev-fails)
-            check test "$rc" = 1
-            check expect_trace "$trace_recovery"
-            ;;
-        endpoint-changes)
-            check test "$rc" = 0
-            check expect_trace "$trace_recovery"
-            ;;
-        disconnect|reconnect|renumber|replacement|ambiguous|restart-detached|pair-restart-detached)
-            case "$case_name" in
-                *restart-detached) check test "$rc" = 1 ;;
-                *) check test "$rc" = 0 ;;
-            esac
-            case "$case_name" in
-                reconnect|renumber) check test "$(grep -c '^Running USB PCM verified' "$R/output")" = 2 ;;
-                *) check test "$(grep -c '^Running USB PCM verified' "$R/output")" = 1 ;;
-            esac
-            case "$case_name" in
-                reconnect|renumber|replacement|ambiguous) check expect_trace "$trace_recovery" ;;
-                *) check expect_trace "$(printf '%s\n' "$trace_recovery" | awk '$1!="handback"')" ;;
-            esac
-            ;;
-        pcm-idle)
-            check test "$rc" = 0
-            check test "$(cat "$R/samples")" = 9
-            if grep -q 'Running USB PCM' "$R/output"; then die "Idle PCM produced a diagnostic."; fi
-            check expect_trace "$trace_recovery"
-            ;;
-        pcm-valid|pcm-thread-owner|pcm-bad-rate)
-            if [ "$case_name" = pcm-bad-rate ]; then
-                check test "$rc" = 1
-                check grep -q '^Running USB PCM is incompatible .*rate 44100' "$R/output"
-            else check test "$rc" = 0; fi
-            check test "$(grep -c '^Running USB PCM verified' "$R/output")" = 1
-            check grep -Fxq "Running USB PCM verified (owner PID $owner, S24_3LE, 2 channels, 48000 Hz, access MMAP_INTERLEAVED)." "$R/output"
-            check expect_trace "$trace_recovery"
-            ;;
-        pcm-wrong-owner|pcm-bad-format|pcm-bad-channels)
-            check test "$rc" = 1
-            if [ "$case_name" = pcm-wrong-owner ]; then
-                check grep -q '^Running USB PCM has unexpected owner PID 99' "$R/output"
-            else
-                check grep -q '^Running USB PCM is incompatible' "$R/output"
-            fi
-            check expect_trace "$trace_recovery"
-            ;;
-        manual-route)
-            check test "$rc" = 0
-            expected=$(printf '%s\n' "$trace_recovery" | awk '$1!="handback"')
-            check expect_trace "$expected"
-            check test "$(sound_get)" = tv_speaker
-            check missing "$ALSA_SESSION"
-            check missing "$alsa_link"
-            return
-            ;;
-        profile-fails|interrupted)
-            if [ "$case_name" = interrupted ]; then check test "$rc" = 130
-            else check test "$rc" = 1; fi
-            check expect_trace 'probe
-activation-restart
-profile-on
-profile-off
-restore-restart'
-            ;;
-        restart-fails)
-            check test "$rc" = 1
-            check expect_trace 'probe
-activation-restart'
-            check test -f "$ALSA_SESSION/restart"
-            check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
-            check missing "$alsa_link"
-            return
-            ;;
-        restore-fails)
-            check test "$rc" = 1
-            check test -f "$ALSA_SESSION/restoring"
-            check missing "$alsa_link"
-            check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
-            if alsa_restore; then die "A failed restart was retried."; fi
-            check test "$(grep -cx restore-restart "$R/trace")" = 1
-            return
-            ;;
-        dangling|user-config|scope-changed)
-            check test "$rc" = 1
-            check test ! -s "$R/trace"
-            check missing "$ALSA_SESSION"
-            case "$case_name" in
-                dangling) check test "$(readlink "$alsa_link")" = "$R/unrelated" ;;
-                user-config) check grep -Fxq 'user config' "$alsa_link" ;;
-            esac
-            return
-            ;;
-    esac
-    check missing "$ALSA_SESSION"
-    check missing "$alsa_link"
-    check test "$(sound_get)" = external_arc
-}
-
-for test in success manual-route endpoint-changes unexpected-restart udev-fails profile-fails interrupted \
-    disconnect reconnect renumber replacement ambiguous restart-detached pair-restart-detached \
-    pcm-idle pcm-valid pcm-thread-owner pcm-wrong-owner pcm-bad-format pcm-bad-channels pcm-bad-rate \
-    restart-fails restore-fails dangling user-config scope-changed; do
-    (run_case "$test")
-    passed=$((passed + 1))
-    printf 'ok   %s\n' "$test"
-done
 (
     case_name=runtime_storage
     setup "$case_name"
     mkdir -m 700 "$R/tmp/usb-audio"
-    check cmd_alsa_session check A7P 2 "$digest"
+    check alsa_runtime_ok
     check missing "$ALSA_RUNTIME"
     chmod 777 "$R/tmp"
     if alsa_runtime_ok; then die "A non-sticky /tmp was accepted."; fi
@@ -457,45 +227,19 @@ done
     if alsa_runtime_ok; then die "A directory in place of the lock was accepted."; fi
     rmdir "$ALSA_RUNTIME/lock"
 
-    # shellcheck disable=SC2329 # Called by the sourced session controller.
-    alsa_monitor() {
-        command stat -c '%d:%i' "$ALSA_RUNTIME/lock" > "$R/lock-during-session"
-        if cmd_alsa_session restore --accept-audio-restarts > "$R/concurrent" 2>&1; then
-            die "A second controller obtained the live session lock."
-        fi
-        check grep -q 'holds the lock' "$R/concurrent"
-    }
-    check cmd_alsa_session start --accept-audio-restarts A7P 2 "$digest"
-    check missing "$ALSA_SESSION"
-    check test "$(command stat -c '%d:%i' "$ALSA_RUNTIME/lock")" = "$(cat "$R/lock-during-session")"
-    check cmd_alsa_session restore --accept-audio-restarts
-    check test "$(command stat -c '%d:%i' "$ALSA_RUNTIME/lock")" = "$(cat "$R/lock-during-session")"
+    alsa_lock
+    first_generation=$(alsa_boot_generation)
+    if (exec 9>&-; alsa_lock) > "$R/concurrent" 2>&1; then
+        die "A second controller obtained the live session lock."
+    fi
+    check grep -q 'holds the lock' "$R/concurrent"
+    exec 9>&-
+    alsa_lock
+    check test "$(alsa_boot_generation)" = "$first_generation"
     check test -d "$R/tmp/usb-audio"
 )
 passed=$((passed + 1))
 printf 'ok   runtime_storage\n'
-(
-    case_name=legacy_storage
-    setup "$case_name"
-    chmod 755 "$R/run"
-    : > "$ALSA_LEGACY_SESSION.lock"
-    check cmd_alsa_session check A7P 2 "$digest"
-    check missing "$ALSA_RUNTIME"
-    mkdir "$ALSA_LEGACY_SESSION"
-    printf 'recovery\n' > "$ALSA_LEGACY_SESSION/ref"
-    if cmd_alsa_session check A7P 2 "$digest"; then die "Legacy session passed preflight."; fi
-    if cmd_alsa_session restore --accept-audio-restarts; then die "Legacy session was restored by the new controller."; fi
-    check grep -Fxq recovery "$ALSA_LEGACY_SESSION/ref"
-    check missing "$ALSA_RUNTIME"
-    rm "$ALSA_LEGACY_SESSION/ref"
-    rmdir "$ALSA_LEGACY_SESSION"
-    ln -s "$ALSA_LEGACY_SESSION/override.dangling.conf" "$alsa_link"
-    if cmd_alsa_session start --accept-audio-restarts A7P 2 "$digest"; then die "A legacy link passed preflight."; fi
-    check test -L "$alsa_link"
-    check missing "$ALSA_RUNTIME"
-)
-passed=$((passed + 1))
-printf 'ok   legacy_storage\n'
 (
     case_name=c3_config
     setup "$case_name"
@@ -604,7 +348,7 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
                     printf 'RequiredBy=\nRequires=%s\n' "${requires:-audiooutputd.service}"
                     printf 'ExecStart={ path=/usr/sbin/audiod ; argv[]=/usr/sbin/audiod %s ; ignore_errors=no ; pid=102 ; status=0/0 }\n' "${audiod_args:--d}"
                 else
-                    printf 'RequiredBy=%s\nEnvironment=LD_PRELOAD=%s\n' "${required_by:-audiod.service}" "${unit_preload:-$alsa_preload}"
+                    printf 'RequiredBy=%s\nEnvironment=%s\n' "${required_by:-audiod.service}" "${unit_environment-LD_PRELOAD=$alsa_preload}"
                     printf 'ExecStart={ path=/usr/sbin/audiooutputd ; argv[]=/usr/sbin/audiooutputd ; ignore_errors=no ; pid=101 ; status=0/0 }\n'
                 fi
                 ;;
@@ -617,7 +361,7 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
                 ;;
             -p:ActiveState:-p)
                 printf 'ActiveState=active\nActiveEnterTimestampMonotonic=1000000\n'
-                printf 'StartLimitIntervalUSec=10s\nStartLimitBurst=%s\n' "${burst:-5}"
+                printf 'StartLimitIntervalUSec=%s\nStartLimitBurst=%s\n' "${interval:-10s}" "${burst:-5}"
                 ;;
             *) return 1 ;;
         esac
@@ -670,14 +414,17 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     if unit_dir=/run/systemd/system alsa_scope; then die "Unexpected unit directory accepted."; fi
     if drop_in=override.conf alsa_scope; then die "Unit drop-in accepted."; fi
     if start_pre=unexpected alsa_scope; then die "Unexpected unit startup command accepted."; fi
-    if service_type=notify alsa_scope; then die "Unexpected service type accepted."; fi
-    if restart_policy=always alsa_scope; then die "Unexpected restart policy accepted."; fi
-    if unit_preload=/tmp/replacement.so alsa_scope; then die "Unexpected preload accepted."; fi
+    service_type=notify restart_policy=no unit_environment='' alsa_scope || die "Compatible service properties were rejected."
+    if unit_environment=LD_PRELOAD=/tmp/replacement.so alsa_scope; then die "Unexpected preload accepted."; fi
     if audiod_args=--unknown alsa_scope; then die "Modified audiod command accepted."; fi
     if requires=unrelated.service alsa_scope; then die "Missing audiod dependency accepted."; fi
     if required_by='audiod.service unrelated.service' alsa_scope; then die "Unexpected restart dependency accepted."; fi
-    if burst=2 alsa_quiet; then die "Unsafe systemd rate limit accepted."; fi
+    interval=250ms burst=2 alsa_quiet || die "An ordinary short restart limit was rejected."
+    if interval=1min alsa_quiet; then die "An unbounded readiness delay was accepted."; fi
     cp "$R/proc/101/environ" "$R/env"
+    printf 'HOME=/home/root\000INVOCATION_ID=%032d\000' 1 > "$R/proc/101/environ"
+    check test "$(alsa_running)" = "$alsa_old"
+    cp "$R/env" "$R/proc/101/environ"
     printf 'LD_LIBRARY_PATH=/unexpected\000' >> "$R/proc/101/environ"
     if alsa_running; then die "Unexpected library path accepted."; fi
     tr '\000' '\n' < "$R/env" | sed 's|^LD_PRELOAD=.*|LD_PRELOAD=/tmp/replacement.so|' |
@@ -757,8 +504,6 @@ setup_app() {
         rm -f "$R/mounted"
         record profile-off
     }
-    # shellcheck disable=SC2329 # Fail if this production path calls the experimental monitor.
-    alsa_monitor() { die "The app lifecycle must not enter foreground monitoring."; }
 }
 
 app_case() (
