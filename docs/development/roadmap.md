@@ -4,7 +4,7 @@ Continue on `feat/alsa-native-compat` in [draft PR #2](https://github.com/alex-m
 
 ## Current review
 
-The manual service controller is experimental and available from a development checkout.  The latest hardware-validated checkpoint is `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753`.  All C3 regressions passed, including three natural unplug/reconnect cycles with automatic eARC fallback and audible USB recovery.  Preserve `d3ba47e5b4c94c869c15f1a2bc051419a3631725` as the known-good manual-session checkpoint and `3d481f22c7b5bd5509ce4eb01ae4e48b9dac7743` as the hardware checkpoint for the `/tmp` runtime, disconnect disarm, LG fallback, serial-less reauthorization and manually recovered playback.
+The latest hardware-validated checkpoint is `a2bc85bbfbcd6f34e8ee71d57124367b319126a5` on the C3.  The owner verified interrupted-session recovery, clean preflight after Off and reboot, automatic discovery and generic negotiation, audible playback after SSH exit, natural reconnects, and Off with working eARC.  Preserve `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753` as the earlier invocation-scoped reconnect checkpoint, alongside the [earlier foreground hardware checkpoints](findings.md#tv-evidence).
 
 Phase 4 implements explicit enable, Off, status and recovery with no ALSA supervisor.  Interrupted profile mount recovery is a separate checkpoint at `f8a0e031dda82c781e571517ab7955483ed439af`.  Phase 5 adds discovery, native eligibility and stock plug negotiation to the explicit app commands.  Follow the [consolidated C3 procedure](../../alsa/README.md#c3-validation-sequence) after review.  The older [C3 validation order](#c3-validation-order) applies to the fixed foreground controller.
 
@@ -28,6 +28,6 @@ The implementation uses the first option, keeping the gate available for the aut
 
 ## Remaining production work
 
-Validate the explicit lifecycle and generic playback together on the C3, including native bypass, distinct conversion devices, restoration, stale invocations and natural reconnect.  PCM device 0 is the reviewed LG target.  Gather evidence before extending selection to multiple playback PCMs.  Review packaged helper availability, legacy shared callers and update/uninstall before integrating the four backend choices into the existing app UI.  Verify capture and expand testing across firmware versions and USB devices.  Investigate other stock ALSA schemas and LG service layouts through capability checks.
+Review the [app integration proposal](lifecycle.md#app-integration-proposal) before changing runtime code.  Package the explicit backend and make recovery survive update and uninstall before exposing it in the UI.  Review startup reconciliation separately from automatic boot authorization.  PCM device 0 is the reviewed LG target.  Native bypass on hardware, other devices and firmware, capture, and boot activation remain open.
 
 For eventual boot support, reuse the app's asynchronous `50-usb-audio` startup hook and `apply` lifecycle where practical.  Avoid adding startup delays, parallel hooks, daemon-reloads or disruption to Hearth.

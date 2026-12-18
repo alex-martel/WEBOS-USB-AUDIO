@@ -38,6 +38,12 @@ All four PCM verification messages reported owner PID 10095, S24_3LE, stereo, 48
 
 The interposer's hardware checkpoint at `948a4b4` was separate.  Its endpoint rules, paired restart consent, scope checks, safe volume handback and targeted rediscovery informed this controller.  The old launch overrides, custom loader and binaries were specific to the interposer.  Its manager reload independently caused flicker with Hearth foreground.  The reviewed interposer head `4d4b319` has no hardware result.
 
+### Explicit lifecycle and generic playback hardware checkpoint
+
+The owner validated `a2bc85bbfbcd6f34e8ee71d57124367b319126a5` on the C3.  Interrupted-session recovery succeeded, followed by clean preflight after Off and reboot.  Automatic USB playback endpoint discovery, generic negotiation, audible native playback after SSH exited, natural reconnects, and explicit Off with working eARC afterward all passed.  The owner observed a running hardware PCM with owner PID 14059, S24_3LE, stereo, 48000 Hz and MMAP_INTERLEAVED access.
+
+This is the latest hardware-validated implementation checkpoint.  The reboot followed Off.  Other devices, firmware, capture and automatic boot activation remain unvalidated.  Packaged UI, update and uninstall behavior also remain open.  The fake-TV and libasound results below describe separate offline coverage.
+
 ## Explicit app lifecycle evidence
 
 Phase 4 reuses the tested PCM-open-time rule and the experimental controller's checked activation primitives.  The app path uses on-demand status, its existing owner list and Sound Out watcher, and a durable ownership record for explicit recovery.  No ALSA-specific process observes PCM or service state after activation returns.
@@ -46,11 +52,11 @@ The lifecycle fixtures exercise real ownership files and symlinks with simulated
 
 In throwaway Podman containers, all 45 lifecycle cases and all 120 fake-TV cases passed under each of BusyBox, dash and Bash.  All 15 retained configuration tests passed with libasound 1.2.14, using real libasound evaluation with modeled successful card lookups and virtual PCM plugins.
 
-The persistent path has not been validated on the TV.  `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753` remains the hardware checkpoint for the invocation-scoped rule and diagnostic session.
+`b44e0f0a292ae72e3708256a3a27e1d3fdd1c753` remains the hardware checkpoint for the earlier invocation-scoped diagnostic session.
 
 Review of `92dc0e3` found that a tmpfs staged before the bind, or a bind interrupted before systemprofile accepted the change, could outlive Off.  Off had inferred mount ownership from the live flag and the ordinary native removal helper inferred that the tmpfs was absent from the absence of the bind.  The explicit ALSA path now names its mount source from the durable nonce, rejects residual or stacked mounts, and verifies the stock disabled flag after unmount and a successful rescan.  The fake-TV cases run the real app and profile helpers.  They model both interrupted mount layouts, a rejected rescan after a successful unmount, a still-enabled flag, and foreign mounts and owners.
 
-The owner-run C3 trial at `c31b8f1` passed preflight, the generic probe and the activation restart.  Native USB enablement then stopped because ownership validation treated propagated mounts as foreign.  The owner observed 20 entries with the same nonce-tagged source, filesystem device `0:58`, root `/` and peer group `shared:46`.  There were two primary mounts, 15 propagated RAM aliases under app jails and three propagated profile aliases under LG storage paths.  Validation checks both mountpoint suffixes and their mountinfo identities without depending on the assigned device number, group number or jail names.  Off revalidates the longest-path-first cleanup as detaching a shared mount can remove peers.  The fixture covers RAM-only propagation before binding and retained same-boot recovery with a simulated checked service restart.  Actual recovery of the interrupted TV session is pending and must precede another activation.
+The owner-run C3 trial at `c31b8f1` passed preflight, the generic probe and the activation restart.  Native USB enablement then stopped because ownership validation treated propagated mounts as foreign.  The owner observed 20 entries with the same nonce-tagged source, filesystem device `0:58`, root `/` and peer group `shared:46`.  There were two primary mounts, 15 propagated RAM aliases under app jails and three propagated profile aliases under LG storage paths.  Validation checks both mountpoint suffixes and their mountinfo identities without depending on the assigned device number, group number or jail names.  Off revalidates the longest-path-first cleanup as detaching a shared mount can remove peers.  The fixture covers RAM-only propagation before binding and retained same-boot recovery with a simulated checked service restart.  The owner subsequently recovered the interrupted session with `a2bc85b`.
 
 ## Generic playback negotiation
 

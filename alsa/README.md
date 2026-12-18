@@ -72,7 +72,7 @@ Older experimental checkouts used `/run/ua-alsa-session`.  If `status` reports l
 
 LG handles Sound Out on disconnect and reconnect.  For the authorized audiooutputd invocation, ALSA checks the live card ID and USB Audio driver at PCM open.  Playback device zero uses a plug with an S24_3LE stereo 48 kHz hardware leg.  Capture goes to raw hardware.  The numeric card index can change.  A device presenting the same ALSA card ID and driver can qualify if it supports the fixed hardware parameters.  The controller reports the first verified running PCM again after observing the card disappear or change index.
 
-Forced controller death can require manual recovery, and changing the gate applies to new PCM opens.  The owner verified first-open reconnect on the C3 at `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753`.  The explicit app lifecycle still awaits owner validation.  Check the [hardware plan](../docs/development/roadmap.md) before testing replacement devices or service failure.
+Forced controller death can require manual recovery, and changing the gate applies to new PCM opens.  The owner verified first-open reconnect on the C3 at `b44e0f0a292ae72e3708256a3a27e1d3fdd1c753`.  The owner also validated the explicit app lifecycle and generic playback on the C3 at `a2bc85b`.  Check the [hardware plan](../docs/development/roadmap.md) before testing replacement devices or service failure.
 
 ## Offline checks
 
