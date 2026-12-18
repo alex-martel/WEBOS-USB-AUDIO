@@ -961,7 +961,6 @@
         [/^Unexpected systemprofile mounts\.  Leave them in place for review\.$/, 'Hay montajes inesperados de systemprofile.  Déjalos para su revisión.', 'Обнаружены неожиданные точки монтирования systemprofile.  Оставьте их для проверки.'],
         [/^Could not verify the native USB switch for restoration\.$/, 'No se pudo comprobar el interruptor de USB nativo para restaurar el audio.', 'Не удалось проверить штатный USB-переключатель для восстановления.'],
         [/^Native USB restoration is incomplete\.$/, 'No se ha completado la restauración del USB nativo.', 'Восстановление штатного USB-выхода не завершилось.'],
-        [/^The stock ALSA configuration or restart scope could not be verified\.$/, 'No se pudo verificar la configuración ALSA original o el alcance del reinicio.', 'Не удалось проверить штатные настройки ALSA или состав перезапуска.'],
         [/^Could not save restoration restart intent\.$/, 'No se pudo registrar la solicitud de reinicio para la restauración.', 'Не удалось записать намерение перезапустить звук для восстановления.'],
         [/^Could not save the verified restoration restart\.$/, 'No se pudo registrar el reinicio de restauración verificado.', 'Не удалось сохранить запись о подтверждённом перезапуске для восстановления.'],
         [/^Could not verify stock Sound Out after restoration\.$/, 'No se pudo verificar la salida de sonido original después de restaurarla.', 'Не удалось проверить штатный выход звука после восстановления.'],

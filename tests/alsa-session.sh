@@ -101,6 +101,7 @@ setup() {
         if [ "$pid" = 1 ]; then pid=101; fi
         printf '%s %032d %s %032d\n' "$pid" "$i" "$(alsa_boot_generation || say none)" "$(cat "$R/pair-invocation")"
     }
+    alsa_activation_runtime() { [ ! -f "$R/ineligible-runtime" ]; }
     alsa_ctl() {
         case "$1" in
             restart)
@@ -117,6 +118,7 @@ setup() {
                     case "$case_name" in
                         app-hook-replaced) printf 'S=%s\nexit 99\n' "$ALSA_SCRIPT" > "$HOOK" ;;
                         app-native-changed) : > "$R/native-live" ;;
+                        app-runtime-after-restart) : > "$R/ineligible-runtime" ;;
                         app-restart-fallback) printf 'tv_speaker\n' > "$R/route" ;;
                         startup-fallback|startup-later-choice)
                             if [ -f "$R/rebooted" ]; then
@@ -391,9 +393,9 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     ln "$lib" "$R/lib/libasound.so.2.0.0"
     cp "$R/proc/101/maps" "$R/original"
     awk 'NR == 1 {$4="ff:ff"} {print}' "$R/original" > "$R/proc/101/maps"
-    if alsa_running; then die "Different mapped library device accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Different mapped library device accepted."; fi
     awk 'NR == 1 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
-    if alsa_running; then die "Different mapped library inode accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Different mapped library inode accepted."; fi
     awk 'NR == 3 {$5="1"} {print}' "$R/original" > "$R/proc/101/maps"
     if alsa_player_loader "$R/usr/bin/aplay"; then die "Different mapped loader inode accepted."; fi
     refs="$R/proc/101/map_files"
@@ -403,15 +405,15 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     ln -s "$R/usr/lib/ld-linux.so.3" "$refs/300-400"
     ln -s "$lib" "$refs/400-500"
     awk '{$4="00:2d"; print}' "$R/original" > "$R/proc/101/maps"
-    check test "$(alsa_running)" = "$alsa_old"
+    check alsa_activation_runtime "$alsa_old"
     check test "$(alsa_player_loader "$R/usr/bin/aplay")" = "$R/lib/ld-linux.so.3"
     awk 'NR == 4 {$0=$0 " (deleted)"} {print}' "$R/original" > "$R/proc/101/maps"
-    if alsa_running; then die "Deleted segment accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Deleted segment accepted."; fi
     cp "$R/original" "$R/proc/101/maps"
     rm "$refs/400-500"
-    if alsa_running; then die "Missing mapped reference fell back to maps."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Missing mapped reference fell back to maps."; fi
     ln -s "$AUDIOD" "$refs/400-500"
-    if alsa_running; then die "Substituted mapped segment fell back to maps."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Substituted mapped segment fell back to maps."; fi
     rm "$refs/400-500"
     ln -s "$lib" "$refs/400-500"
     if drop_in=override.conf alsa_scope; then die "Unit drop-in accepted."; fi
@@ -427,28 +429,28 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     if interval=1min alsa_quiet; then die "An unbounded readiness delay was accepted."; fi
     cp "$R/proc/101/environ" "$R/env"
     printf 'HOME=/home/root\000INVOCATION_ID=%032d\000' 1 > "$R/proc/101/environ"
-    check test "$(alsa_running)" = "$alsa_old"
+    check alsa_activation_runtime "$alsa_old"
     cp "$R/env" "$R/proc/101/environ"
     printf 'HOME=/home/root\000INVOCATION_ID=%032d\000LD_LIBRARY_PATH=/usr/lib:/mnt/bsppart/bsp/usr/lib\000' \
         1 > "$R/proc/101/environ"
-    check test "$(alsa_running)" = "$alsa_old"
+    check alsa_activation_runtime "$alsa_old"
     for path in /unexpected /usr/lib: /usr/lib::/lib /mnt/bsppart/bsp/../lib; do
         printf 'HOME=/home/root\000INVOCATION_ID=%032d\000LD_LIBRARY_PATH=%s\000' 1 "$path" > "$R/proc/101/environ"
-        if alsa_running; then die "Unexpected library path accepted."; fi
+        if alsa_activation_runtime "$alsa_old"; then die "Unexpected library path accepted."; fi
     done
     chmod 777 "$R/mnt/bsppart/bsp/lib"
     cp "$R/env" "$R/proc/101/environ"
-    if alsa_running; then die "Writable library path accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Writable library path accepted."; fi
     chmod 755 "$R/mnt/bsppart/bsp/lib"
     tr '\000' '\n' < "$R/env" | sed 's|^LD_PRELOAD=.*|LD_PRELOAD=/tmp/replacement.so|' |
         tr '\n' '\000' > "$R/proc/101/environ"
-    if alsa_running; then die "Unexpected audiooutputd preload accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Unexpected audiooutputd preload accepted."; fi
     cp "$R/env" "$R/proc/101/environ"
     printf 'LD_AUDIT=/tmp/audit.so\000' >> "$R/proc/101/environ"
-    if alsa_running; then die "Unexpected audiooutputd audit library accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Unexpected audiooutputd audit library accepted."; fi
     cp "$R/env" "$R/proc/101/environ"
     printf 'ALSA_CONFIG_PATH=/unknown\000' >> "$R/proc/101/environ"
-    if alsa_running; then die "Unknown process ALSA config accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "Unknown process ALSA config accepted."; fi
     cp "$R/env" "$R/proc/101/environ"
     view="$R/process-root"
     mkdir -p "$view$R/tmp"
@@ -456,16 +458,16 @@ print("%s r-xp 00000000 %02x:%02x %d %s" %
     ln -s "$R/usr" "$view$R/usr"
     rm "$R/proc/101/root"
     ln -s "$view" "$R/proc/101/root"
-    if alsa_running; then die "A different /tmp in the audio service namespace was accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "A different /tmp in the audio service namespace was accepted."; fi
     rmdir "$view$R/tmp"
     ln -s "$R/tmp" "$view$R/tmp"
     ln -s "$R/mnt" "$view$R/mnt"
     ln -s "$R/etc" "$view$R/etc"
-    check test "$(alsa_running)" = "$alsa_old"
+    check alsa_activation_runtime "$alsa_old"
     rm "$view$R/etc"
     mkdir "$view$R/etc"
     printf 'different configuration\n' > "$view$R/etc/asound.conf"
-    if alsa_running; then die "A private system configuration was accepted."; fi
+    if alsa_activation_runtime "$alsa_old"; then die "A private system configuration was accepted."; fi
 )
 passed=$((passed + 1))
 printf 'ok   stock_runtime\n'
@@ -580,6 +582,19 @@ activation-restart'
             return 0
             ;;
     esac
+    if [ "$case_name" = app-runtime-after-restart ]; then
+        if cmd_alsa_app on; then die "Armed conversion with an ineligible runtime."; fi
+        check grep -Eq ' loaded ' "$ALSA_RECORD"
+        check grep -Fxq '!ua_alsa_gate {}' "$ALSA_SESSION/gate.conf"
+        check missing "$ADDED"
+        check cmd_alsa_app off
+        check expect_trace 'probe
+activation-restart
+restore-restart'
+        check missing "$ALSA_RECORD"
+        check missing "$alsa_link"
+        return 0
+    fi
     if [ "$case_name" = app-probe-fails ]; then
         : > "$R/fail-probe"
         if cmd_alsa_app on; then die "Accepted a failed conversion probe."; fi
@@ -709,6 +724,11 @@ watch-start"
             check test "$(alsa_app_status)" = 'recovery-needed Could not verify both audio services.'
             rm "$R/unreadable-service"
             ;;
+        app-off-after-eligibility-change)
+            : > "$R/ineligible-runtime"
+            printf '# firmware configuration changed\n' >> "$stock"
+            : > "$R/index"
+            ;;
         app-deliberate-route)
             printf 'tv_speaker\n' > "$R/route"
             : > "$R/trace"
@@ -792,7 +812,7 @@ watch-start"
 for app_test in app-hotplug app-output-restart app-pair-restart app-unreadable app-deliberate-route app-generation-changed app-generation-missing \
     app-remembered-route app-prepared app-prepared-link app-interrupted-native app-activation-uncertain \
     app-reboot app-shared-deleted app-mixed app-updating app-conflict app-foreign-hook app-hook-replaced \
-    app-native-changed app-probe-fails app-usb-start app-speaker-start app-restart-fallback app-replaced-link app-other-owner app-restore-uncertain; do
+    app-native-changed app-runtime-after-restart app-off-after-eligibility-change app-probe-fails app-usb-start app-speaker-start app-restart-fallback app-replaced-link app-other-owner app-restore-uncertain; do
     app_case "$app_test"
     passed=$((passed + 1))
     printf 'ok   %s\n' "$app_test"

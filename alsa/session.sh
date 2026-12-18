@@ -173,11 +173,20 @@ alsa_search_path() (
 alsa_running() (
     identity=$(alsa_service_identity "$alsa_unit") || return 1
     pair=$(alsa_service_identity audiod.service) || return 1
-    pid=${identity% *} invocation=${identity#* }
-    proc="$R/proc/$pid"
+    pid=${identity% *}
     # shellcheck disable=SC2153 # AUDIOD is the stock path from usb-audio.sh.
-    [ "$R/proc/${pair% *}/exe" -ef "$AUDIOD" ] && [ "$proc/exe" -ef "$alsa_exe" ] &&
-        awk '$1 == "Uid:" && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 {root=1} END {exit !root}' "$proc/status" ||
+    [ "$R/proc/${pair% *}/exe" -ef "$AUDIOD" ] && [ "$R/proc/$pid/exe" -ef "$alsa_exe" ] &&
+        generation=$(alsa_boot_generation) || return 1
+    printf '%s %s %s %s\n' "$pid" "${identity#* }" "$generation" "${pair#* }"
+)
+
+# Only activation needs the daemon to load and use our conversion rule.
+alsa_activation_runtime() (
+    read -r pid invocation _ <<EOF_ACTIVATION
+$1
+EOF_ACTIVATION
+    proc="$R/proc/$pid"
+    awk '$1 == "Uid:" && $2 == 0 && $3 == 0 && $4 == 0 && $5 == 0 {root=1} END {exit !root}' "$proc/status" ||
         return 1
     for path in "$R/tmp" "$ALSA_RUNTIME" "$alsa_home" "$alsa_link" "$alsa_home/.config/alsa" \
         "$alsa_stock" "$R/etc/asound.conf" "$R/usr/etc/asound.conf" "$R/usr/share/alsa/alsa.conf.d" \
@@ -209,10 +218,7 @@ alsa_running() (
             *) return 1 ;;
         esac
     done
-    generation=$(alsa_boot_generation) || return 1
-    [ "$(alsa_service_identity "$alsa_unit")" = "$identity" ] &&
-        [ "$(alsa_service_identity audiod.service)" = "$pair" ] || return 1
-    printf '%s %s %s %s\n' "$pid" "$invocation" "$generation" "${pair#* }"
+
 )
 
 # Use the manager's clock, and wait out its checked rate limit once.
@@ -383,9 +389,7 @@ $1
 EOF_OLD
     n=0
     while [ "$n" -lt 5 ]; do
-        if output=$(alsa_status_invocation "$alsa_unit") && [ "$output" != "$old_id" ] &&
-            pair=$(alsa_status_invocation audiod.service) && [ "$pair" != "$old_audiod" ] &&
-            snap=$(alsa_running); then
+        if snap=$(alsa_running); then
             read -r _ new_id new_boot new_audiod <<EOF_NEW
 $snap
 EOF_NEW
@@ -438,14 +442,11 @@ alsa_nonce() {
     [ "${#nonce}" = 32 ] && printf '%s\n' "$nonce"
 }
 
-# Both transactions verify the final scope and stock paths after waiting.
-alsa_before_restart() {
-    alsa_scope && alsa_config_clear &&
-        alsa_invocations_match "$alsa_old"
-}
+# Both transactions verify the loaded restart scope after waiting.
+alsa_before_restart() { alsa_scope && alsa_invocations_match "$alsa_old"; }
 
 alsa_publish() {
-    if ! alsa_before_restart; then
+    if ! alsa_config_clear || ! alsa_activation_runtime "$alsa_old" || ! alsa_before_restart; then
         die "The audio services or ALSA configuration changed before publication."
     fi
     if [ "$(alsa_endpoint)" != "$alsa_target" ] || ! alsa_idle_native "$1" ||
@@ -736,6 +737,8 @@ alsa_app_arm() {
     alsa_app_phase activating || die "Could not save ALSA restart intent."
     alsa_active=$(alsa_restart_pair "$alsa_old") || die "Could not verify the activation restart."
     alsa_app_phase loaded || die "Could not save the verified activation restart."
+    alsa_activation_runtime "$alsa_active" ||
+        die "The stock audio service or restart scope could not be verified."
     alsa_authorize_active "$1"
     alsa_app_phase native || die "Could not record native USB ownership."
     if ! write_file "$ADDED" 1 || ! owner_add "$app_owner" || ! sp_on "$SP_SRC-$app_nonce"; then
@@ -908,7 +911,7 @@ alsa_app_off() {
         uncertain) die "An audio restart was interrupted or uncertain.  No retry was sent.  See the recovery notes." ;;
         needed)
             if ! alsa_service_ready '' || ! alsa_quiet || ! alsa_before_restart; then
-                die "The stock ALSA configuration or restart scope could not be verified."
+                die "The stock audio service or restart scope could not be verified."
             fi
             alsa_app_phase restoring || die "Could not save restoration restart intent."
             if ! alsa_restart_pair "$alsa_old" >/dev/null; then
