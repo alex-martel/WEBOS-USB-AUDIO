@@ -24,9 +24,9 @@ Please don't open a public issue for a security problem.  Use GitHub's private v
 - **The TV's volume, when the sound comes back from USB:** turning USB sound off, switching to Speakers + USB, or the unplug watcher putting the previous output back makes LG bring that output back at the volume it last had there.  So USB Audio mutes the TV first (`master/muteVolume`, or `com.webos.audio/setMuted`), switches, lowers the volume to `safevol` (10 unless set) if it's higher (`master/setVolume`, or `com.webos.audio/setVolume`), and unmutes it if it wasn't muted before.  It never raises the TV's volume.
 - **Its own files:** `/var/lib/webosbrew/usb-audio/` (settings, the copy the startup hook runs, backups, a log) and the startup hook `/var/lib/webosbrew/init.d/50-usb-audio`.  Per-start files go in `/tmp/usb-audio/`, a folder only root can write.
 
-The packaged app never writes a system partition, changes LG's own files, restarts a service or kills a process.  The only thing it mounts is that RAM copy, on webOS 26.  It never touches another app's files or settings.
+Stock Native LG and Speakers + USB use the operations above.  The optional ALSA compatibility backend adds the root operations below and asks for consent before audio service restarts.
 
-## Experimental ALSA development checkout
+## Experimental ALSA compatibility
 
 The owner-run [manual session](alsa/README.md) additionally reads the stock ALSA master, systemd unit properties, matching process and USB endpoint metadata and PCM state.  With explicit paired restart consent, it uses a private directory under `/tmp/ua-alsa` for its stable lock and per-session files, and creates a no-clobber symlink at `/home/root/.asoundrc`.  It requests one checked stock audiooutputd restart for activation and one for restoration, including LG's audiod dependency.  It uses the existing RAM native switch, one initial targeted USB interface rediscovery, and the existing volume-limited handback when USB remains selected.  ALSA applies the matching playback rule for the authorized invocation across reconnects while LG handles Sound Out.  Restoration disarms conversion and removes the owned link.  Legacy ALSA recovery state under `/run` is left for owner review.  Service overrides, manager reloads, firmware files, update and root protections, and other apps' settings are outside this experiment.
 

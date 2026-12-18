@@ -1,5 +1,11 @@
 # ALSA compatibility findings and decisions
 
+## Packaged UI integration
+
+The Output chooser uses shell preferences, and the app uses the reported ALSA state to select ordinary Off or consented restoration.  It requires a refreshed disabled state before continuing to a backend change or update.  The shell prefers the complete private recovery copy for Off.  The app's conversion checks still run through the existing shell eligibility logic.  No startup authorization, watcher or polling was added.
+
+Nine offline Chromium scenarios covered the chooser, restart consent, native bypass, armed status while disconnected, stale and incomplete recovery, and restoration before switching or updating.  The existing browser smoke tests passed in English, Spanish and Russian.  These are simulated TV states.  Package installation and remote interaction on the C3 remain pending, with `a2bc85bbfbcd6f34e8ee71d57124367b319126a5` as the owner-validated checkout checkpoint.
+
 ## Phase 6A offline integration
 
 The package carries the production session and ALSA configuration scripts.  A private recovery record and four shell/helper files are staged together outside the legacy shared directory.  The record keeps the app owner and a non-USB handback fallback when legacy state disappears.  The existing startup hook uses the recovery copy for cleanup after a verified reboot.  An older incompatible shared copy blocks new activation, and a pending recovery record blocks the app's installer.  If external cleanup deletes the hook, the recovery copy still provides explicit Off.  Same-boot ambiguous restarts still need owner review.

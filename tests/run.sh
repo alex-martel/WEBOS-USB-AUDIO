@@ -1672,6 +1672,29 @@ test_alsa_app_command_guards() {
     check "Sound Out untouched" is "$(sound)" tv_speaker_external_arc
 }
 
+test_alsa_output_choice() {
+    alsa_playback_fixture
+    run output alsa
+    check "preference saved without enabling USB" is "$RC" 0
+    json
+    check "preferred backend is ALSA" is "$(field outputChoice)" '"alsa"'
+    check "ALSA is still disabled" is "$(field alsaCompatibility.state)" '"disabled"'
+    run on
+    check "bare On requires restart consent" has 'needs explicit audio restart consent'
+    check "bare On keeps native USB off" sp_off_now
+    run on --alsa --accept-audio-restarts
+    check "native-compatible endpoint uses ordinary On" is "$RC" 0
+    check "native bypass never queries systemd" test ! -e "$UA_ROOT/.systemctl"
+    run output alsa
+    check "ALSA selection cannot take over an owner" is "$RC" 1
+    run off
+    check "native bypass uses ordinary Off" is "$RC" 0
+    run output lg
+    run output auto
+    json
+    check "Automatic clears the output preference" is "$(field outputChoice)" '""'
+}
+
 test_alsa_packaged_recovery() {
     alsa_profile_fixture
     alsa_profile_mount bound
@@ -1712,6 +1735,29 @@ test_alsa_packaged_recovery() {
     check "native flag and mounts restored" sp_off_now
     check "no mounts remain" no_mounts
     check "deliberate Sound Out retained" is "$(sound)" tv_speaker_external_arc
+}
+
+test_alsa_packaged_pinned_off() {
+    alsa_profile_fixture
+    _store="$UA_ROOT/var/lib/webosbrew/usb-audio-alsa"
+    mkdir -m 700 "$_store"
+    mkdir -m 700 "$_store/alsa"
+    # The installed copy has the entry point, but no matching local ALSA assets.
+    app_install
+    cp "$ROOT/ua.js" "$_store/"
+    cp "$ROOT/alsa/session.sh" "$ROOT/alsa/compat.sh" "$_store/alsa/"
+    cat > "$_store/usb-audio.sh" <<'EOF'
+#!/bin/sh
+printf 'pinned %s\n' "$*"
+EOF
+    printf 'owned candidate\n' > "$_store/record"
+    run_app off --accept-audio-restarts
+    check "installed entry point delegates to complete pinned copy" has 'pinned off --accept-audio-restarts'
+    mv "$_store/alsa/session.sh" "$_store/untrusted"
+    ln -s "$_store/untrusted" "$_store/alsa/session.sh"
+    run_app off --accept-audio-restarts
+    check "installed entry point refuses linked recovery assets" lacks 'pinned off'
+    check "unsafe copy cannot clear recovery" test -f "$_store/record"
 }
 
 alsa_playback_fixture() {
@@ -2053,7 +2099,9 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
 done
 t alsa_session_guards_native_and_copy test_alsa_session_guards_native_and_copy
 t alsa_app_command_guards test_alsa_app_command_guards
+t alsa_output_choice test_alsa_output_choice
 t alsa_packaged_recovery test_alsa_packaged_recovery
+t alsa_packaged_pinned_off test_alsa_packaged_pinned_off
 t alsa_native_passthrough test_alsa_native_passthrough
 t alsa_ambiguous_playback test_alsa_ambiguous_playback
 t usb_playback_with_capture_only test_usb_playback_with_capture_only

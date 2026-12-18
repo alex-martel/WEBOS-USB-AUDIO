@@ -54,8 +54,7 @@
 #                     remove the hook (kept on while another app wants it)
 #   off --accept-audio-restarts  turn off or recover app-owned ALSA compatibility
 #   use               switch the sound to the plugged-in USB device now
-#   output lg|copy    LG's USB output, or speakers + USB (a copy of the TV's
-#                     sound, for webOS 4 to 6 or to keep the speakers on)
+#   output auto|lg|alsa|copy  choose how USB Audio turns on
 #   feeds | find-feed the TV's sound feeds; find the one carrying sound
 #                     (with something playing)
 #   volume 0-100      speakers + USB: the USB device's volume, kept per device
@@ -688,6 +687,14 @@ alsa_load() {
     # shellcheck source=alsa/session.sh
     . "$HERE/alsa/session.sh"
 }
+alsa_recovery_copy() (
+    for dir in "$ALSA_STORE" "$ALSA_STORE/alsa"; do
+        [ ! -L "$dir" ] && [ "$(stat -c '%u %a' "$dir" 2>/dev/null)" = "0 700" ] || return 1
+    done
+    for file in "$R$ALSA_SCRIPT" "$ALSA_STORE/ua.js" "$ALSA_STORE/alsa/session.sh" "$ALSA_STORE/alsa/compat.sh"; do
+        [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    done
+)
 alsa_app_profile_mounted() (
     alsa_load && alsa_app_read && sp_mounted "$SP_SRC-$app_nonce"
 )
@@ -1682,15 +1689,28 @@ cmd_set() {
     say "Saved: $_sn ${_sv:-auto}."
 }
 
-# output lg|copy: which way "on" works, switching now when it's on
+# Choose how "on" works.  The ALSA choice is saved with USB off and needs
+# separate restart consent before activation.
 cmd_output() {
     is_root || die "$(why root)"
-    case "${1:-}" in lg|copy) ;; *) die "Usage: sh usb-audio.sh output lg|copy" ;; esac
-    _po=$(cget output)
-    cset output "$1"
     _o1=$(owners | awk 'NR == 1')
+    case "${1:-}" in
+        auto) _choice='' ;;
+        lg|copy) _choice=$1 ;;
+        alsa)
+            [ -z "$_o1" ] || die "Turn USB sound off before choosing ALSA compatibility."
+            _choice=$1 ;;
+        *) die "Usage: sh usb-audio.sh output auto|lg|alsa|copy" ;;
+    esac
+    _po=$(cget output)
+    cset output "$_choice" || return 1
     if [ -z "$_o1" ]; then
-        if [ "$1" = copy ]; then say "Saved: \"on\" turns on speakers + USB."; else say "Saved: \"on\" turns on LG's USB output."; fi
+        case "$1" in
+            auto) say "Saved: Automatic." ;;
+            alsa) say "Saved: Native LG with ALSA compatibility." ;;
+            copy) say "Saved: \"on\" turns on speakers + USB." ;;
+            lg) say "Saved: \"on\" turns on LG's USB output." ;;
+        esac
         return 0
     fi
     if ( cmd_on "$_o1" ); then return 0; fi
@@ -1735,6 +1755,12 @@ cmd_on() {
     is_root || die "$(why root)"
     alsa_recovery_pending && die "Turn off ALSA compatibility before changing backends."
     _want=${2:-$(cget output)}
+    if [ "$_want" = alsa ]; then
+        case "$_ow" in
+            "$APP_ID"|ssh) die "ALSA compatibility needs explicit audio restart consent." ;;
+            *) _want='' ;;
+        esac
+    fi
     if [ "$_want" = copy ]; then copy_on "$_ow"; return 0; fi
     if [ -z "$_want" ] && ! check_all && copy_check; then copy_on "$_ow"; return 0; fi
     # A plugged-in device that doesn't take 16-bit can't play LG's output
@@ -1791,7 +1817,7 @@ cmd_on() {
 cmd_off() {
     _ow=${1:-}
     is_root || die "$(why root)"
-    alsa_recovery_pending && die "From the compatible checkout, run off --accept-audio-restarts."
+    alsa_recovery_pending && die "Run off --accept-audio-restarts to restore stock audio."
     # Who stays on after this one goes
     if [ -n "$_ow" ]; then _gone=$_ow; else _gone="$APP_ID
 ssh"; fi
@@ -2244,6 +2270,10 @@ fi
 if [ "${1:-}:${2:-}" = off:--accept-audio-restarts ]; then
     [ "$#" = 2 ] || die "Usage: sh usb-audio.sh off --accept-audio-restarts"
     alsa_recovery_pending || die "There is no app-owned ALSA compatibility state."
+    if is_root && [ "$ALSA_RECORD" = "$ALSA_STORE/record" ] && alsa_recovery_copy &&
+        ! [ "$SELF" -ef "$R$ALSA_SCRIPT" ]; then
+        exec sh "$R$ALSA_SCRIPT" off --accept-audio-restarts
+    fi
     alsa_load || die "Run Off from the ALSA recovery copy or a compatible development checkout."
     cmd_alsa_app off
     exit $?

@@ -68,7 +68,7 @@ The findings that shaped it came from LG's own firmware and that real-TV testing
 
 - **Tests on every push:** the script runs against a fake TV (its own settings service, sound settings, sound cards and saved settings file) under busybox `sh` (the TV's shell), dash and bash, along with ShellCheck, the release signing checks and a build of the TV app.
 - **Signed releases:** an update only installs if its release is signed with the project's key ([SECURITY.md](SECURITY.md#signed-releases)).  The Homebrew Channel checks the download's SHA-256 too.
-- **Hard to break the TV:** no system partition is written, no service is restarted, nothing playing stops, and turning it off or uninstalling leaves a stock TV.
+- **Stock Native LG:** the switch applies live without restarting the audio services.  Off restores the stock switch.
 
 Commits list me as the author and Claude as the committer, which is why they show as Verified.  Found a problem?  See [SECURITY.md](SECURITY.md) or open an issue.
 
@@ -288,7 +288,7 @@ The full survey, and how it was done, is in [docs/firmware-audit.md](docs/firmwa
 
 - **Nothing installed or replaced.**  No driver and no system file.  On webOS 22 to 25 it adds one name (`usbSoundOutput`) to the list of features LG's settings service gives every app, through LG's own `setConfigs`, keeping every other entry as it was.  That's the switch LG flips for the OLED Flex.  On webOS 26, where LG moved that switch, the one thing it mounts is a RAM copy of systemprofile's folder with its override added, never LG's own files, and it's gone at the next start without the hook.
 - **Nothing stays saved.**  On webOS 22 to 25, LG's settings service would save that change forever, even after a firmware update changes LG's own list.  USB Audio takes its one entry back out of the saved file right away: backed up first, checked as JSON, compared so that its entry is the only difference, and only when the saved value is exactly what it wrote.  So the name lives in memory only, and the startup hook adds it at every start.  On webOS 26 the copy lives in RAM, so there's nothing saved to clean.
-- **Nothing restarts and nothing playing stops.**  LG's sound daemon picks the change up live (seen on the C2; on webOS 26 it follows systemprofile's updates, which is how LG's design works, but not yet seen on a TV).
+- **The stock Native LG switch applies live.**  Experimental ALSA format conversion can require a checked restart of LG's audio services during activation and Off.  The app asks first.
 - **It never switches the sound by itself.**  LG does that when you plug a device in.  USB Audio only switches when you ask (**Use the USB device now**), when it puts back your output after an unplug, and when turning off, so nobody's left in silence.
 - **It checks first.**  Where any part is missing, it changes nothing, and LG's own list is never touched on a TV where LG already turns it on.
 - **No network requests,** except the update check from the app, against a signed release.  It opens no ports and sends nothing about you or your TV anywhere.
@@ -330,7 +330,9 @@ Turned on over SSH, it's listed as turned on by **SSH**, and only `off` over SSH
 
 ## Native USB Audio Compatibility via ALSA
 
-On the C3, the experimental backend played directly to a USB headset that needs format conversion and recovered playback across natural reconnects.  The package carries the explicit shell commands for the reviewed C3.  They discover the endpoint, retain stock native playback when the native parameters are supported, and use ALSA negotiation when conversion is needed.  The app updater requires Off first.  If an external uninstall or update removes the app, run Off from the separate recovery copy.  Package installation, the UI and automatic boot activation remain pending.  The development checkout also has a standalone probe and foreground diagnostics.  See the [C3 trial results, commands and recovery procedure](alsa/README.md).
+On the C3, the experimental backend played directly to a USB headset that needs format conversion and recovered playback across natural reconnects.  The app's **Output** chooser offers **Automatic**, **Native LG**, **Native LG with ALSA compatibility**, and **Speakers + USB**.  To try compatibility, choose it with USB sound off, then turn USB sound on and review the restart prompt.  Already-compatible devices use ordinary Native LG.  When conversion is needed, the app asks for consent before restarting LG's audio services.
+
+Use the **USB sound** control to restore stock audio if compatibility is armed, stale, or needs recovery.  Restore before changing to another output or installing an app update.  If an external uninstall or update removes the app, Off is still available from the recovery copy.  The packaged UI and automatic boot authorization await C3 validation.  See the [C3 results, validation procedure and recovery commands](alsa/README.md).
 
 ## FAQ
 

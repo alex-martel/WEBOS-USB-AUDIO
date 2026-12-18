@@ -13,6 +13,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - Added explicit ALSA compatibility enable, status, Off and recovery commands for the reviewed C3 from a development checkout.
 - Explicit ALSA activation discovers the USB playback endpoint, leaves native-compatible playback on the stock path, and lets ALSA negotiate the hardware parameters when conversion is needed.
 - Packaged the explicit ALSA commands and added an independent Off recovery copy.  The app updater requires ALSA compatibility to be off before installing an update.
+- The app's Output chooser offers Automatic, Native LG, experimental ALSA compatibility, and Speakers + USB.  ALSA activation and restoration ask before restarting audio, and recovery stays available when USB sound is off.
 
 ## [1.3.0] - 2026-12-15
 

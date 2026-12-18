@@ -2,7 +2,7 @@
 
 The goal is native single-output USB playback for endpoints that need a format LG does not send.  LG keeps ownership of the PCM, routing and remote volume.  ALSA's standard `plug` PCM converts playback over inline `hw`.  Capture goes to an inline hardware PCM.  The experimental backend uses POSIX shell and stock tools.  It needs no architecture-specific binary, preload change, systemd override or daemon-reload.
 
-The package carries the app commands for persistent manual enablement.  The development checkout also provides a standalone probe and foreground diagnostic session.  The existing UI still offers automatic selection, stock native playback and the audio copier.  UI integration and automatic boot authorization are later milestones.  See the [evidence and decisions](../docs/development/findings.md) and [review and hardware plan](../docs/development/roadmap.md).
+The package carries the app controls and commands for persistent manual enablement.  The development checkout also provides a standalone probe and foreground diagnostic session.  See the [evidence and decisions](../docs/development/findings.md) and [review and hardware plan](../docs/development/roadmap.md).
 
 ## Explicit app lifecycle
 
@@ -40,6 +40,18 @@ For the interrupted C3 activation at `c31b8f1`, the next owner-run step after re
 4. Test Off while USB is selected and after a deliberate switch to another output.  Include a trial started from TV Speaker and verify the app restores it when handing back from USB.  Verify stock playback, mute and safe volume, one restoration restart, removal of the owned link, profile mounts and record, and stock disabled native USB afterward.
 5. Review separately before inducing an interruption or service change.  Verify status and `use` refuse inactive compatibility and explicit recovery preserves unknown files.  Active-session power loss, update, uninstall and legacy shared-owner interaction require separate review.
 6. For the Phase 6A package, verify the app owner, the durable recovery copy and the existing hook.  Confirm the app updater refuses while armed.  After separate review, test external uninstall or older shared-copy replacement, explicit Off through the durable copy, and reconciliation after a verified reboot.  Confirm stock eARC playback and no owned ALSA link or native profile mounts remain.  Startup routing and automatic boot authorization are later tests.
+
+### Packaged C3 validation
+
+**Owner-run after independent review.**  Record the package commit, firmware and ALSA version.  Begin with working eARC or another non-USB Sound Out, low gains, no pending ALSA recovery, and the native and copier backends off.
+
+1. Open **Output** with the remote and check all four choices.  Verify Automatic, Native LG and Speakers + USB still enable and turn off as before.  Use a stock-compatible USB device for Native LG and check that the copier can still play to both outputs.
+2. With that stock-compatible device, select **Native LG with ALSA compatibility** while USB sound is off.  Cancel the On prompt, then repeat and accept it.  Verify stock playback, compatibility **Disabled**, unchanged audio service invocation IDs, and no owned ALSA link or recovery record.  Verify ordinary Off appears and works.
+3. Repeat with the Nova 7P.  Verify the prompt explains the interruption, status becomes **Armed**, the app owner is recorded and the invocation IDs change once.  Verify audible playback after closing the app, remote volume, pause/resume, and no visible Hearth flicker.  Check at least three natural reconnects, including **Armed** while unplugged, fallback, audible USB recovery, and unchanged invocation IDs.  Try deliberate LG Sound Out switching or muting before Off and verify the choice is respected.
+4. Reopen the app while armed and choose another backend.  Cancel restoration once to verify the active session stays intact.  Accept it, verify recovery clears and eARC works, then turn on the newly selected backend.  Repeat by opening an available signed update while armed.  Check restoration precedes the separate install confirmation.  Cancel installation unless the package and update scenario have been reviewed.
+5. With the reviewer, choose one stale or interrupted-operation trial.  Check **Stale** after invocation loss or **Recovery needed** for incomplete state, including if the native switch reads Off.  Test the USB sound control and verify a failed restoration blocks changing the backend and installing an update.  For separately reviewed external removal or mixed-version trials, use the pinned recovery commands above if the app is absent.  Review ambiguous restarts before proceeding.  Finish with stock audio, the native switch off as applicable, working eARC, and the owned link, mounts and recovery state removed.
+
+Keep the boot volume and Sound Out restoration trials for the startup phase.  If testing the existing reboot reconciliation separately, check that it only cleans up owned state and sends no audio service restart.
 
 ## Standalone probe
 
