@@ -114,6 +114,7 @@ jobs:
         run: |
           pip install --upgrade playwright
           python3 -m playwright install --with-deps chromium
+          python3 tests/ui-alsa.py
           python3 scripts/screenshots/shoot.py /tmp/shots-en
           UA_LANG=ru python3 scripts/screenshots/shoot.py /tmp/shots-ru
           UA_LANG=es python3 scripts/screenshots/shoot.py /tmp/shots-es
