@@ -14,6 +14,7 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 - Tras confirmar una desinstalación externa, el siguiente arranque del televisor borra el estado de compatibilidad caducado sin reiniciar el audio, aunque la reanudación al arrancar estuviera activada.
 - Se puede probar la compatibilidad ALSA aunque la prueba de reproducción no la confirme.  Al desactivarla, se puede restaurar el sonido original si falla la prueba o se desconecta el dispositivo USB.
 - La compatibilidad ALSA da tiempo a que aparezca el dispositivo USB, arranquen los servicios de audio y cambie la salida de sonido.  Un reinicio de audio incierto nunca se repite automáticamente.
+- En el C3 probado, el volumen USB volvió a 10 al reactivar manualmente tras reiniciar sin permiso de arranque y al elegir Reanudar tras arrancar sin el receptor USB.  El arranque automático y las reconexiones normales mantuvieron el volumen.
 
 ## [1.3.0] - 2026-12-15
 

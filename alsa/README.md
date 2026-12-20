@@ -36,7 +36,7 @@ Development builds that used kernel boot IDs or a record inside the shared data 
 
 ## Packaged C3 validation
 
-See the [owner-run validation matrix](../docs/development/lifecycle.md#owner-run-startup-validation) and [hardware checkpoints](../docs/development/findings.md).  An optional checkout probe uses an ALSA configuration scoped to the player process.  Supply the live ALSA card ID and index.
+The C3 passed all nine functional scenarios at `0bab1b6`.  USB volume can return to 10 on manual reactivation after a reboot without startup consent or on explicit Resume after a boot with the dongle absent.  See the [hardware checkpoints](../docs/development/findings.md) and [remaining package procedure](../docs/development/package-validation.md).  An optional checkout probe uses an ALSA configuration scoped to the player process.  Supply the live ALSA card ID and index.
 
 ```sh
 sh alsa/compat.sh probe A7P 2

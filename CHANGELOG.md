@@ -11,6 +11,7 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 - After a confirmed external uninstall, the next TV start clears expired compatibility state without restarting audio, even if startup resume was enabled.
 - ALSA compatibility can be tried when the playback test cannot confirm it.  Off can restore stock audio after that check fails or the USB device disappears.
 - ALSA compatibility gives late USB devices, audio services and Sound Out changes time to settle.  An uncertain audio restart is never retried automatically.
+- On the tested C3, USB volume returned to 10 after manual reactivation following a reboot without startup consent and after explicit Resume following a boot with the dongle absent.  Automatic startup and normal reconnects preserved it.
 
 ## [1.3.0] - 2026-12-15
 

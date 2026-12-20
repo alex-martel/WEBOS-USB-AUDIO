@@ -2,10 +2,9 @@
 
 Work on `feat/alsa-native-compat` in [draft PR #2](https://github.com/alex-martel/WEBOS-USB-AUDIO/pull/2).  Start with the [app commands](../../alsa/README.md), [hardware findings](findings.md) and [lifecycle](lifecycle.md).
 
-## Feature freeze
+## Runtime freeze
 
-The latest hardware-validated C3 checkpoint is `786b192f88c9583a16fb01626200dece58e2fc9f`.  Manual activation after a reboot without consent, physical reconnect volume, and absent-device boot with explicit Resume and Off passed.  Keep earlier checkpoints and this implementation available for comparison.
+The latest hardware-validated C3 checkpoint is `0bab1b6d8f76435b961073542b1d06a37dbf54da`.  All nine functional regression scenarios passed.  USB volume returned to 10 after manual reactivation on a reboot without startup consent and after explicit Resume on a boot with the dongle absent.  Normal hotplug and automatic startup preserved volume.  The owner accepted both resets as limitations.  Keep `786b192` as the earlier behavioral reference.  The runtime stays frozen while package validation and PR preparation proceed.
 
-The [frozen architecture review](lifecycle.md#frozen-architecture-review) evaluates the complete PR against fork `main`.  The approved simplification retains the same ALSA configuration fingerprints and the same routing and restart sequence.  [The configuration experiments](findings.md#configuration-eligibility-experiments) document what a capability check would need to verify.
-
-After independent review, repeat the [C3 acceptance tests](lifecycle.md#owner-run-startup-validation) with the current package.  Verify the changed preflight on first manual activation, cold boot with both saved routes, explicit Resume after late insertion, and Off.  With startup consent, external uninstall followed by a real reboot should clear the owned link, hook and recovery record with zero app-requested audio restarts.  Also verify Off from the pinned copy after an external replacement, and that the in-app updater still requires Off.
+1. Have the independent reviewer review the [controlled package procedure](package-validation.md).  The owner runs external uninstall, external replacement and pinned recovery on the C3 and records the results.
+2. Add the package evidence to draft PR #2 and prepare the [upstream PR handoff](package-validation.md#upstream-pr-preparation).  The owner decides when it is ready to open.
