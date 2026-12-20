@@ -4,14 +4,9 @@ Every change that matters to someone using USB Audio, newest first.  The format 
 
 ## [Unreleased]
 
-- Added experimental Native LG with ALSA compatibility for reviewed C3 systems.  Compatible USB devices use stock Native LG.  Format conversion and recovery ask before restarting audio.
-- Compatibility restores the starting Sound Out if LG switches during manual activation.  Opt-in startup restores the saved route and waits for explicit resume if the approved USB device is absent.
-- Startup shows when compatibility is still being set up.  Restoring USB as Sound Out leaves its saved volume to LG, and unplug protection caps the final fallback output.
-- Added a standalone playback probe and a pinned recovery copy for use after an external update or uninstall.
-- After a confirmed external uninstall, the next TV start clears expired compatibility state without restarting audio, even if startup resume was enabled.
-- ALSA compatibility can be tried when the playback test cannot confirm it.  Off can restore stock audio after that check fails or the USB device disappears.
-- ALSA compatibility gives late USB devices, audio services and Sound Out changes time to settle.  An uncertain audio restart is never retried automatically.
-- On the tested C3, USB volume returned to 10 after manual reactivation following a reboot without startup consent and after explicit Resume following a boot with the dongle absent.  Automatic startup and normal reconnects preserved it.
+- Added experimental Native LG with ALSA compatibility for reviewed webOS 26 configurations.  Compatible devices use ordinary Native LG.  Conversion asks before restarting audio.
+- Optional startup resume uses the approved USB device.  After an external uninstall or replacement, the pinned copy can restore stock audio.  Turn compatibility off before updating.
+- On the tested C3, manual reactivation after reboot without startup consent and explicit Resume after a boot without the dongle each returned USB volume to 10.  Automatic startup and normal reconnects preserved it.
 
 ## [1.3.0] - 2026-12-15
 

@@ -109,8 +109,9 @@ pcm.!hw {
 CONFIG
 }
 
-# Select the live USB card on each open for this invocation. Lookup
-# failures resolve to stock hw, including when the card is unplugged.
+# Authorize at open: LG can open raw playback before a reconnect watcher
+# reacts. See docs/development/findings.md#playback-and-configuration.
+# Failed lookups fall back to stock hw.
 authorize() {
     invocation "$1" || fail "Invalid invocation ID."
     card_name "$2" || fail "Invalid authorized card."

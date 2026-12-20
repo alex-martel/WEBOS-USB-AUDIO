@@ -328,13 +328,13 @@ sh usb-audio.sh measure        # speakers + USB: what each of the TV's sound fee
 
 Turned on over SSH, it's listed as turned on by **SSH**, and only `off` over SSH (or the app's switch) removes that claim.
 
-## Native USB Audio Compatibility via ALSA
+## Experimental ALSA compatibility
 
-On the C3, the experimental backend played directly to a USB headset that needs format conversion and recovered playback across natural reconnects.  The app's **Output** chooser offers **Automatic**, **Native LG**, **Native LG with ALSA compatibility**, and **Speakers + USB**.  To try compatibility, choose it with USB sound off, then turn USB sound on and review the restart prompt.  Already-compatible devices use ordinary Native LG.  When conversion is needed, the app asks for consent before restarting LG's audio services.  The isolated playback test can report an uncertain result and still let you try compatibility.
+For USB devices that need format conversion, the packaged app offers **Native LG with ALSA compatibility** under **Output**.  It was tested on an LG C3 with a SteelSeries Arctis Nova 7P.  Choose it with USB sound off, then turn USB sound on and review the restart prompt.
 
-Use **USB sound** to turn off armed compatibility.  When compatibility is stale or needs recovery, the row changes to **Restore stock audio** until recovery succeeds.  An operation still in progress shows **Working on it…**.  Restore before changing to another output or installing an app update.  After a confirmed external uninstall, the next TV start clears expired compatibility state without restarting audio.  Off is also available from the recovery copy.
+Startup resume is optional.  If the approved device is absent at boot, plug it in and choose **Resume ALSA compatibility**.  On the tested C3, manual reactivation after reboot without startup consent and explicit Resume after an absent-device boot can return USB volume to 10.
 
-While compatibility is armed, **More → Resume ALSA compatibility at startup** grants separate restart permission.  Activation keeps the current Sound Out.  Startup checks the approved USB device and restores the saved Sound Out when available.  Startup gives the approved USB device time to appear.  If it stays absent, the TV keeps a working non-USB output.  Connect the device and choose **Resume ALSA compatibility**.  The owner validated packaged manual playback, reconnect and Off, and startup with eARC selected on the C3.  USB was immediately selectable after startup with eARC selected.  On the tested C3, automatic startup and normal reconnects preserved USB volume.  The level returned to 10 after manual reactivation following a reboot without startup consent and after explicit Resume following a boot with the dongle absent.  On unplug, the watcher applies its volume safety cap to the final fallback output.  See the [C3 results, validation procedure and recovery commands](alsa/README.md).
+Turn compatibility off before updating or uninstalling.  See the [controls and recovery commands](alsa/README.md).
 
 ## FAQ
 

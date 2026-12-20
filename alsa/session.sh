@@ -411,6 +411,8 @@ alsa_nonce() {
 # Both transactions verify the loaded restart scope after waiting.
 alsa_before_restart() { alsa_scope && alsa_invocations_match "$alsa_old"; }
 
+# A running libasound may ignore a late user link. Publish it inert before
+# restart. See docs/development/findings.md#playback-and-configuration.
 alsa_publish() {
     if ! alsa_activation_runtime "$alsa_old" || ! alsa_before_restart; then
         die "The audio services or ALSA configuration changed before publication."
@@ -449,6 +451,8 @@ EOF_ACTIVE
     fi
 }
 
+# The already-connected C3 endpoint could stay greyed out until a new add.
+# This one verified add is for activation. LG handles later replug.
 alsa_discover_active() {
     alsa_path=$(printf '%s\n' "$alsa_target" | awk 'END {print}')
     if ! alsa_owned_link "$alsa_override" || [ "$(alsa_endpoint)" != "$alsa_target" ] ||
@@ -463,7 +467,8 @@ alsa_route_changed() { alsa_read_route && [ "$alsa_route" != "$1" ]; }
 alsa_restore_route() {
     desired=$alsa_previous
     if [ "$1" = startup ]; then desired=$startup_route; fi
-    # A completed udev request does not mean LG has selected an output.
+    # LG can choose Sound Out after udev returns.
+    # See docs/development/findings.md#restart-discovery-and-sound-out.
     alsa_route=''
     alsa_wait 8 alsa_route_changed "$2" || :
     [ -n "$alsa_route" ] || return 1
@@ -599,6 +604,8 @@ alsa_shared_compatible() (
     fi
 )
 
+# External uninstall and shared-state cleanup can remove recovery inputs.
+# See docs/development/findings.md#boot-ownership-and-recovery.
 alsa_stage_recovery() (
     alsa_shared_compatible || return 1
     alsa_dir_ok "${ALSA_STORE%/*}" || return 1
@@ -614,6 +621,8 @@ alsa_stage_recovery() (
     return 1
 )
 
+# The C3 kernel boot ID repeated across real reboots. Tie the generation
+# to the protected tmpfs lifetime. Keep the separate expiry checks below.
 alsa_create_generation() (
     token=$(alsa_nonce) && alsa_valid_invocation "$token" || return 1
     umask 077
@@ -709,6 +718,7 @@ alsa_app_arm() {
     alsa_publish "$1"
     alsa_app_phase activating || die "Could not save ALSA restart intent."
     alsa_active=$(alsa_restart_pair "$alsa_old") || die "Could not verify the activation restart."
+    # Record the completed restart before conversion checks so Off can recover.
     alsa_app_phase loaded || die "Could not save the verified activation restart."
     alsa_activation_runtime "$alsa_active" "$alsa_override" ||
         die "The stock audio service or restart scope could not be verified."
@@ -834,6 +844,8 @@ alsa_app_status() {
     fi
 }
 
+# Restore from owned state even after the endpoint or stock fingerprints change.
+# See docs/development/findings.md#boot-ownership-and-recovery.
 alsa_app_off() {
     alsa_app_read || die "Invalid ALSA ownership record.  Leave it in place for review."
     restart=''

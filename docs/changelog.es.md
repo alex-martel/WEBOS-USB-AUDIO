@@ -4,16 +4,8 @@ Cada cambio que importa a quien usa USB Audio, del más nuevo al más viejo.  En
 
 ## [Sin publicar]
 
-- Se añadieron una prueba para desarrolladores y una sesión manual experimental para reproducir audio USB nativo con conversión de formato mediante ALSA.
-- La comprobación previa de la sesión experimental reconoce la configuración de sonido de fábrica revisada del LG C3.
-- La comprobación experimental del C3 admite las bibliotecas en un sistema de archivos superpuesto y la ruta de búsqueda de bibliotecas de la sesión SSH de fábrica.
-- La sesión experimental permite que la salida USB esté inactiva y muestra una sola vez los datos del primer PCM en reproducción que se verifica.
-- La sesión experimental mantiene la conversión de formato disponible al volver a abrir un dispositivo USB de reproducción compatible tras reconectarlo.
-- El controlador experimental guarda el estado en un directorio privado de `/tmp`.  Los cambios de permisos en `/run` ya no bloquean la comprobación previa.
-
-- Tras confirmar una desinstalación externa, el siguiente arranque del televisor borra el estado de compatibilidad caducado sin reiniciar el audio, aunque la reanudación al arrancar estuviera activada.
-- Se puede probar la compatibilidad ALSA aunque la prueba de reproducción no la confirme.  Al desactivarla, se puede restaurar el sonido original si falla la prueba o se desconecta el dispositivo USB.
-- La compatibilidad ALSA da tiempo a que aparezca el dispositivo USB, arranquen los servicios de audio y cambie la salida de sonido.  Un reinicio de audio incierto nunca se repite automáticamente.
+- Se añadió la compatibilidad ALSA experimental para la salida nativa de LG en configuraciones revisadas de webOS 26.  Los dispositivos compatibles usan la salida nativa habitual.  La conversión pide permiso antes de reiniciar el audio.
+- La reanudación opcional al arrancar usa el dispositivo USB autorizado.  Tras una desinstalación o sustitución externa, la copia de recuperación puede restaurar el sonido original.  Desactiva la compatibilidad antes de actualizar.
 - En el C3 probado, el volumen USB volvió a 10 al reactivar manualmente tras reiniciar sin permiso de arranque y al elegir Reanudar tras arrancar sin el receptor USB.  El arranque automático y las reconexiones normales mantuvieron el volumen.
 
 ## [1.3.0] - 2026-12-15

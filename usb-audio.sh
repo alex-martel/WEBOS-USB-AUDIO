@@ -846,8 +846,8 @@ sound_event() {
         _sw=0
         while device && [ "$_sw" -lt "${UA_UNPLUG_WAIT:-3}" ]; do sleep 1; _sw=$((_sw + 1)); done
         if device; then write_file "$PREV" "$_sn"; return 0; fi
-        # Protect the final fallback; LG may still expose USB's volume
-        # while it moves through an intermediate output.
+        # Protect the final fallback. C3 logs showed an intermediate route
+        # volume write before eARC handback. See docs/development/findings.md.
         [ "$(sound_get)" = "$_sn" ] || return 0
         _sp=$(cat "$PREV" 2>/dev/null)
         if [ -n "$_sp" ] && ! is_usb "$_sp" && [ "$_sp" != "$_sn" ]; then
