@@ -30,9 +30,9 @@ setup() {
     export UA_ARECORD="$HERE/fakebin/arecord" UA_APLAY="$HERE/fakebin/aplay" UA_ALSALOOP="$HERE/fakebin/alsaloop" UA_AMIXER="$HERE/fakebin/amixer"
     export UA_NOCOPY=1 UA_COPY_RETRY=0
     unset UA_COPY_ONCE FAKE_ALSALOOP_FAIL FAKE_ARECORD_FAIL FAKE_COPY_SECS FAKE_UNDERRUNS UA_UACOPY FAKE_UACOPY_EXIT
-    unset FAKE_MOUNT_FAIL FAKE_SP_NONE FAKE_RESCAN_IGNORED
+    unset FAKE_MOUNT_FAIL FAKE_SP_NONE FAKE_RESCAN_IGNORED FAKE_RESCAN_FAIL FAKE_PROFILE_DETACH_PEERS
     unset FAKE_SUB_HOLD UA_WATCH_TRIES UA_WATCH_RETRY
-    unset FAKE_CONFIGD_DOWN FAKE_SET_FAIL FAKE_SOUND_FAIL FAKE_MOD_FAIL FAKE_INSTALL_FAIL FAKE_SIG FAKE_IPK_URL FAKE_IPK_V FAKE_CL_SIG
+    unset FAKE_CONFIGD_DOWN FAKE_SET_FAIL FAKE_SOUND_FAIL FAKE_SOUND_DELAY FAKE_MOD_FAIL FAKE_INSTALL_FAIL FAKE_SIG FAKE_IPK_URL FAKE_IPK_V FAKE_CL_SIG
     unset UA_RELEASE_BASE UA_API_BASE UA_RELEASE_PUBKEY
     mkdir -p "$UA_ROOT/usr/sbin" "$UA_ROOT/etc/palm/audiod" "$UA_ROOT/var/preferences" "$UA_ROOT/var/run/nyx" \
         "$UA_ROOT/var/lib/webosbrew/init.d" "$UA_ROOT/proc/asound" "$UA_ROOT/sys/module/snd_usb_audio" "$UA_ROOT/tmp" \
@@ -733,9 +733,36 @@ test_unplug_restores() {
     run on
     plug; echo usb_speaker > "$UA_ROOT/.sound"
     unplug; echo tv_speaker > "$UA_ROOT/.sound"
+    printf '35\n' > "$UA_ROOT/.tv-volume"
+    printf '8\n' > "$UA_ROOT/.tv-volume-tv_speaker_external_arc"
     run sound-event usb_speaker tv_speaker
     check "previous output back" is "$(sound)" tv_speaker_external_arc
+    check "final output keeps its quiet volume" is "$(cat "$UA_ROOT/.tv-volume")" 8
+    check "no volume write to the intermediate output" not_called setVolume
     check "logged" grep -q 'sound-restored tv_speaker -> tv_speaker_external_arc' "$(DATA)/log"
+}
+test_usb_playback_with_capture_only() {
+    run on
+    plug
+    mkdir -p "$UA_ROOT/proc/asound/card3/pcm0c/sub0"
+    printf 'Capture:\n  Format: S16_LE\n' > "$UA_ROOT/proc/asound/card3/stream0"
+    printf ' 3 [Input         ]: USB-Audio - USB Microphone\n' > "$T/input-card"
+    cat "$T/input-card" "$FIX/cards-usb" > "$UA_ROOT/proc/asound/cards"
+    json
+    check "selects playback when the microphone appears first" is "$(field device.card)" '"2"'
+
+    unplug
+    cat "$T/input-card" >> "$UA_ROOT/proc/asound/cards"
+    printf 'tv_speaker\n' > "$UA_ROOT/.sound"
+    printf '40\n' > "$UA_ROOT/.tv-volume"
+    : > "$UA_ROOT/.tv-muted"
+    run sound-event usb_speaker tv_speaker
+    check "remaining microphone does not block handback" is "$(sound)" tv_speaker_external_arc
+    check "volume is capped" is "$(cat "$UA_ROOT/.tv-volume")" 10
+    check "mute is preserved" test -f "$UA_ROOT/.tv-muted"
+    check "last output is preserved" is "$(cat "$(DATA)/prev-output")" tv_speaker_external_arc
+    json
+    check "no playback device is present" is "$(field device.present)" false
 }
 test_unplug_lg_right() {
     run on
@@ -743,6 +770,24 @@ test_unplug_lg_right() {
     : > "$UA_ROOT/.luna.log"
     run sound-event usb_speaker tv_speaker_external_arc
     check "nothing set" not_called setSystemSettings
+}
+test_unplug_speaker_is_fallback() {
+    printf 'tv_speaker\n' > "$UA_ROOT/.sound"
+    run on
+    unplug
+    printf '35\n' > "$UA_ROOT/.tv-volume"
+    run sound-event usb_speaker tv_speaker
+    check "speaker stays selected" is "$(sound)" tv_speaker
+    check "final speaker volume is capped" is "$(cat "$UA_ROOT/.tv-volume")" 10
+}
+test_unplug_event_after_reconnect() {
+    run on
+    unplug
+    printf 'usb_speaker\n' > "$UA_ROOT/.sound"
+    printf '40\n' > "$UA_ROOT/.tv-volume"
+    run sound-event usb_speaker tv_speaker
+    check "USB stays selected" is "$(sound)" usb_speaker
+    check "USB volume stays at its remembered level" is "$(cat "$UA_ROOT/.tv-volume")" 40
 }
 test_by_hand_kept() {
     # Chosen by hand with the device still plugged in: kept, and remembered
@@ -801,6 +846,8 @@ setup26() {
     echo false > "$UA_ROOT/.sp-stock"
     echo false > "$UA_ROOT/.sp-state"
     : > "$UA_ROOT/proc/mounts"
+    mkdir -p "$UA_ROOT/proc/self"
+    printf '1 0 0:1 / / rw - rootfs rootfs rw\n' > "$UA_ROOT/proc/self/mountinfo"
     cp -a "$UA_ROOT/var/webos-profile" "$T/sp.orig"
     printf '{"webos_release":"11.2.0","webos_manufacturing_version":"43.21.94"}\n' > "$UA_ROOT/var/run/nyx/os_info.json"
 }
@@ -1602,6 +1649,29 @@ test_copy_never_killall() {
     check "no killall" eval "! grep -n 'killall' '$ROOT/usb-audio.sh'"
 }
 
+run_profile_helper() {
+    sed '/^# -* main$/,$d' "$ROOT/usb-audio.sh" > "$T/profile-helpers"
+    # shellcheck disable=SC2016 # The child shell uses the positional arguments.
+    OUT=$($SH -c '. "$1"; shift; "$@"' "$ROOT/usb-audio.sh" "$T/profile-helpers" "$@" 2>&1)
+    RC=$?
+}
+
+test_alsa_profile_propagated_activation() {
+    setup26
+    profile_nonce=aabb1122aabb1122aabbaabb1122aabb
+    cp "$FIX/profile-propagated-paths" "$UA_ROOT/.profile-aliases"
+    run_profile_helper sp_on "usb-audio-profile-$profile_nonce"
+    check "activation accepts propagated profile binds" is "$RC" 0
+    check "all 20 mounts are present" is "$(grep -c "usb-audio-profile-$profile_nonce" "$UA_ROOT/proc/self/mountinfo")" 20
+    check "rescan enables native USB" sp_on_now
+    check "stock profile files unchanged" sp_untouched
+    run_profile_helper sp_off "usb-audio-profile-$profile_nonce"
+    check "restoration accepts propagated profile binds" is "$RC" 0
+    check "all propagated mounts gone" no_mounts
+    check "rescan disables native USB" sp_off_now
+    check "stock profile files unchanged after restoration" sp_untouched
+}
+
 for c in fresh check_audiod check_output check_kernel check_configd check_node check_stock \
     on on_twice on_keeps_other_entries flex adopt other_override module module_fails set_fails \
     off off_safe_volume off_quiet_volume_kept off_default_speaker off_sound_fails off_lg_entry off_tivibro owner_bad \
@@ -1609,12 +1679,14 @@ for c in fresh check_audiod check_output check_kernel check_configd check_node c
     uninstall uninstall_no_storage uninstall_during_update uninstall_ssh_never uninstall_tivibro_stays app_update_refreshes_copy copy_from_tivibro copy_needs_helper \
     use use_off never_switches_by_itself device_status tone backups_kept only_own_files report helper \
     update_newer update_same update_lang update_bad_signature update_wrong_url update_install update_install_fails update_check_edited changes \
-    unplug_restores unplug_lg_right by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
+    unplug_restores unplug_lg_right unplug_speaker_is_fallback unplug_event_after_reconnect by_hand_kept user_change_remembered event_when_off watch_loop watch_started_and_stopped \
     p26_on p26_off p26_restart_apply p26_restart_without_hook p26_uninstall p26_flex p26_not_taken p26_mount_fails p26_no_profile p26_check \
     copy_old_tv_on copy_old_tv_no_feed copy_chosen_on_lg_tv on_picks_copy_without_16bit formats_su1_dsd on_lg_chosen_without_16bit plug_16bit_stays_lg copy_switch_from_lg copy_switch_to_lg copy_off copy_restart_apply copy_uninstall \
     copy_engine_alsaloop copy_engine_falls_back copy_waits_without_device copy_find_feed copy_find_feed_skips_slow copy_feed_stall_switches copy_feed_fast_switches copy_find_feed_silent copy_volume copy_volume_curve copy_volume_software copy_channels copy_follow_tv copy_follow_old_tv copy_follow_capped copy_uacopy_engine copy_uacopy_settings copy_uacopy_custom_eq copy_uacopy_stall copy_uacopy_cant_open copy_uacopy_soft_volume copy_measure usbonly_quiets_and_restores usbonly_keeps_a_new_volume usbonly_headphone_on_webos26 usbonly_headphone_reverted usbonly_headphone_user_picks_output usbonly_off_and_uninstall usbonly_follow_keeps_level copy_heals copy_heal_stops_at_max copy_settings copy_conf_not_run copy_never_killall; do
     t "$c" "test_$c"
 done
+t usb_playback_with_capture_only test_usb_playback_with_capture_only
+t alsa_profile_propagated_activation test_alsa_profile_propagated_activation
 
 echo
 echo "$pass passed, $fail failed ($SHELL_NAME)"

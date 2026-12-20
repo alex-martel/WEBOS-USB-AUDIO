@@ -146,10 +146,11 @@ CFG=luna://com.webos.service.config
 SPROF=luna://com.webos.service.systemprofile
 SP_DIR="$R/var/webos-profile"
 SP_RAM="$RUN/webos-profile"
-SP_SRC=usb-audio-profile
+SP_SRC='usb-audio-profile'
 SP_FILE=override/usb-audio_profile.json
 SP_VALUE='{"audioRenderer":{"enableUsbSoundOutput":true}}'
 MOUNTS="$R/proc/mounts"
+MOUNTINFO="$R/proc/self/mountinfo"
 MOUNT="${UA_MOUNT:-mount}"
 UMOUNT="${UA_UMOUNT:-umount}"
 SET=luna://com.webos.service.settings
@@ -249,13 +250,66 @@ sp_live() {
     case "$_pa" in *'"enableUsbSoundOutput":true'*) LIVE=$FLAG ;; esac
     return 0
 }
-sp_mounted() { awk -v s="$SP_SRC" -v d="$SP_DIR" '$1 == s && $2 == d { f = 1 } END { exit !f }' "$MOUNTS" 2>/dev/null; }
-sp_rescan() { luna -n 1 "$SPROF/debug/rescan" '{}' >/dev/null 2>&1; }
+sp_mounted() { awk -v s="${1:-$SP_SRC}" -v d="$SP_DIR" '$1 == s && $2 == d { f = 1 } END { exit !f }' "$MOUNTS" 2>/dev/null; }
+sp_rescan() {
+    _rescan=$(luna -n 1 "$SPROF/debug/rescan" '{}' 2>/dev/null) || return 1
+    ok_answer "$(printf '%s' "$_rescan" | tr -d ' \t\r\n')"
+}
+
+# The nonce names the tmpfs. Propagated mounts must also refer to the
+# same filesystem root and shared peer group at a RAM or profile path.
+sp_mount_layout() {
+    [ ! -L "$RUN" ] && [ ! -L "$SP_RAM" ] && [ ! -L "$SP_DIR" ] || return 1
+    awk -v source="$1" -v ram="$SP_RAM" -v bind="$SP_DIR" \
+        -v ram_suffix="${SP_RAM#"$R"}" -v bind_suffix="${SP_DIR#"$R"}" -v paths="${2:-}" '
+        function ends_with(path, suffix) {
+            return length(path) >= length(suffix) &&
+                   substr(path, length(path)-length(suffix)+1) == suffix
+        }
+        {
+            path=$5
+            mounts[path]++
+            children[$2]++
+            group=""
+            for (i=7; i<=NF && $i!="-"; i++) {
+                if ($i ~ /^shared:[1-9][0-9]*$/) group=$i
+            }
+            if (i+3 != NF) { bad=1; next }
+            if ($(i+2) != source) {
+                if (path == ram || path == bind || index(path, ram "/") == 1 ||
+                    index(path, bind "/") == 1) bad=1
+                next
+            }
+            if ($(i+1) != "tmpfs" || $4 != "/" || $3 !~ /^[0-9]+:[0-9]+$/ ||
+                path !~ /^\// || index(path, "\\")) bad=1
+            if (path != ram && path != bind) {
+                if ((!ends_with(path, ram_suffix) && !ends_with(path, bind_suffix)) || !group) bad=1
+            }
+            if (n++ && (device != $3 || peer != group)) bad=1
+            device=$3
+            peer=group
+            owned[path]=$1
+        }
+        END {
+            for (path in owned) {
+                if (mounts[path] != 1 || children[owned[path]]) bad=1
+            }
+            if (!NR || bad) exit 1
+            if (paths == "paths") {
+                for (path in owned) print length(path), path
+            } else if ((bind in owned) && (ram in owned)) print "bound"
+            else if (bind in owned) print "bind"
+            else if (ram in owned) print "ram"
+            else if (n) print "aliases"
+            else print "clear"
+        }' "$MOUNTINFO"
+}
+sp_matches() { sp_live && [ "$(jb "$LIVE")" = "$(jb "$1")" ]; }
 # sp_wait WANT: systemprofile answers on (1) or off (empty), within 5 seconds
 sp_wait() {
     _pw=0
     while :; do
-        sp_live && [ "$(jb "$LIVE")" = "$(jb "$1")" ] && return 0
+        sp_matches "$1" && return 0
         [ "$_pw" -ge "${UA_SP_WAIT:-5}" ] && return 1
         sleep 1
         _pw=$((_pw + 1))
@@ -264,31 +318,61 @@ sp_wait() {
 # Every mount of the copy goes: the TV's mounts are shared, so it also shows
 # in the apps' sandboxes, and systemprofile keeps the folder open (lazy)
 sp_unmount() {
+    if [ "$#" -gt 0 ]; then
+        _mounts=$(sp_mount_layout "$1" paths) || return 1
+        [ -n "$_mounts" ] || return 0
+        _ordered=$(printf '%s\n' "$_mounts" | sort -rn)
+        while read -r _length _m; do
+            # Detaching one shared mount may already have removed its peers.
+            _mounts=$(sp_mount_layout "$1" paths) || return 1
+            if printf '%s\n' "$_mounts" | grep -Fxq "$_length $_m"; then
+                "$UMOUNT" -l "$_m" || return 1
+            fi
+        done <<EOF_MOUNTS
+$_ordered
+EOF_MOUNTS
+        [ "$(sp_mount_layout "$1")" = clear ] || return 1
+        rmdir "$SP_RAM" 2>/dev/null || :
+        return 0
+    fi
     awk -v s="$SP_SRC" '$1 == s { print length($2), $2 }' "$MOUNTS" 2>/dev/null | sort -rn | cut -d ' ' -f 2- |
         while read -r _m; do "$UMOUNT" -l "$_m" 2>/dev/null; done
     rmdir "$SP_RAM" 2>/dev/null
     ! awk -v s="$SP_SRC" '$1 == s { f = 1 } END { exit !f }' "$MOUNTS" 2>/dev/null
 }
+# The sourced mount regression also calls this with an owned tag.
+# shellcheck disable=SC2120
 sp_on() {
-    if ! sp_mounted; then
+    if [ "$#" -gt 0 ] && [ "$(sp_mount_layout "$1")" != clear ]; then return 1; fi
+    if ! sp_mounted "${1:-$SP_SRC}"; then
         [ -d "$SP_DIR" ] && [ ! -L "$SP_DIR" ] || return 1
         secure_run
         mkdir -p "$SP_RAM" || return 1
-        "$MOUNT" -t tmpfs -o size=8m,mode=0755 "$SP_SRC" "$SP_RAM" || { rmdir "$SP_RAM" 2>/dev/null; return 1; }
+        "$MOUNT" -t tmpfs -o size=8m,mode=0755 "${1:-$SP_SRC}" "$SP_RAM" || { rmdir "$SP_RAM" 2>/dev/null; return 1; }
         if ! cp -a "$SP_DIR/." "$SP_RAM/" || ! mkdir -p "$SP_RAM/override" \
             || ! write_file "$SP_RAM/$SP_FILE" "$SP_VALUE" || ! "$MOUNT" -o bind "$SP_RAM" "$SP_DIR"; then
-            sp_unmount
+            sp_unmount "$@"
             return 1
         fi
         log_change profile-mounted "$SP_DIR"
     fi
-    sp_rescan
-    sp_wait 1 && return 0
+    if [ "$#" -gt 0 ]; then
+        if [ "$(sp_mount_layout "$1")" = bound ] && sp_rescan && sp_wait 1; then return 0; fi
+    else
+        sp_rescan
+        sp_wait 1 && return 0
+    fi
     # systemprofile didn't take it: leave the TV as it was
-    sp_unmount && sp_rescan
+    sp_unmount "$@" && sp_rescan
     return 1
 }
+# The sourced mount regression also calls this with an owned tag.
+# shellcheck disable=SC2120
 sp_off() {
+    if [ "$#" -gt 0 ]; then
+        sp_unmount "$1" && sp_rescan && sp_wait '' && [ "$(sp_mount_layout "$1")" = clear ]
+        return
+    fi
     sp_mounted || return 0
     sp_unmount || return 1
     log_change profile-unmounted "$SP_DIR"
@@ -334,6 +418,8 @@ configd_up() {
 # list_set LINES: write the whole list, read it back
 list_set() {
     if [ "$MODE" = profile ]; then
+        # Ordinary Native LG uses the untagged mount.
+        # shellcheck disable=SC2119
         if has_line "$1" "$FLAG"; then sp_on; else sp_off; fi || return 1
         live_get
         return 0
@@ -420,10 +506,13 @@ sound_get() {
 }
 sound_set() {
     _ss=$(luna -n 1 "$SET/setSystemSettings" "{\"category\":\"sound\",\"settings\":{\"soundOutput\":\"$1\"}}" 2>/dev/null)
-    ok_answer "$_ss" || return 1
+    ok_answer "$_ss" && sound_wait "$1"
+}
+sound_selected() { [ "$(sound_get)" = "$1" ]; }
+sound_wait() {
     _st=0
     while [ "$_st" -lt 5 ]; do
-        [ "$(sound_get)" = "$1" ] && return 0
+        sound_selected "$1" && return 0
         sleep 1
         _st=$((_st + 1))
     done
@@ -448,11 +537,11 @@ tv_set_volume() {
     ok_answer "$_sa"
 }
 safe_vol() { _sv=$(sed -n 's/^safevol=//p' "$DATA/copy.conf" 2>/dev/null | awk 'NR == 1'); case "$_sv" in ''|*[!0-9]*) say 10 ;; *) [ "$_sv" -gt 100 ] && _sv=100; say "$_sv" ;; esac; }
-# volume_cap_now: the TV's volume, lowered to safevol if it's above it
+# volume_cap_now OUTPUT: lower the fallback volume only while it is selected
 volume_cap_now() {
     tv_volume
     _vs=$(safe_vol)
-    if [ -n "$TVVOL" ] && [ "$TVVOL" -gt "$_vs" ]; then
+    if [ -n "$TVVOL" ] && [ "$TVVOL" -gt "$_vs" ] && [ "$(sound_get)" = "$1" ]; then
         tv_set_volume "$_vs" && log_change volume-safe "$TVVOL -> $_vs"
     fi
     return 0
@@ -464,7 +553,7 @@ sound_handback() {
     [ -n "$_hm" ] || tv_mute true
     sound_set "$1"
     _hr=$?
-    volume_cap_now
+    if [ "$_hr" -eq 0 ]; then volume_cap_now "$1"; fi
     [ -n "$_hm" ] || tv_mute false
     return "$_hr"
 }
@@ -480,17 +569,26 @@ note_prev() {
 
 # ------------------------------------------------------------- the device
 
-# DEV_CARD, DEV_NAME, DEV_CH, DEV_RATES, DEV_PLAYING for the first USB card,
+usb_playback_entries() {
+    awk '/USB-Audio/ && $1 ~ /^[0-9]+$/ { n=$1; sub(/.*USB-Audio - /, ""); print n, $0 }' "$ASOUND/cards" |
+        while read -r card name; do
+            for pcm in "$ASOUND/card$card"/pcm*p; do
+                if [ -d "$pcm" ]; then printf '%s %s\n' "$card" "$name"; fi
+            done
+        done
+}
+
+# DEV_CARD, DEV_NAME, DEV_CH, DEV_RATES, DEV_PLAYING for the first USB playback card,
 # and DEV_FORMATS (its playback formats) with DEV_S16 (1: it takes 16-bit).
 # LG's own USB output only ever sends 16-bit (S16_LE), so a device without
 # it, like a DAC that only takes 24 or 32 bits, stays silent there.
 device() {
     DEV_CARD='' DEV_NAME='' DEV_CH='' DEV_RATES='' DEV_PLAYING='' DEV_FORMATS='' DEV_S16=''
     [ -f "$ASOUND/cards" ] || return 1
-    _dv=$(awk '/USB-Audio/ { n = $1; sub(/.*USB-Audio - /, ""); print n; print; exit }' "$ASOUND/cards")
+    _dv=$(usb_playback_entries | awk 'NR == 1')
     [ -n "$_dv" ] || return 1
-    DEV_CARD=$(printf '%s\n' "$_dv" | awk 'NR == 1')
-    DEV_NAME=$(printf '%s\n' "$_dv" | awk 'NR == 2')
+    DEV_CARD=${_dv%% *}
+    DEV_NAME=${_dv#* }
     _cd="$ASOUND/card$DEV_CARD"
     if [ -f "$_cd/stream0" ]; then
         DEV_CH=$(awk '/^Playback:/ { p = 1; next } /^Capture:/ { p = 0 } p && /Channels:/ && !c { c = $2 } END { print c }' "$_cd/stream0")
@@ -700,13 +798,18 @@ sound_event() {
         _sw=0
         while device && [ "$_sw" -lt "${UA_UNPLUG_WAIT:-3}" ]; do sleep 1; _sw=$((_sw + 1)); done
         if device; then write_file "$PREV" "$_sn"; return 0; fi
-        # Unplugged: LG has already switched, at that output's own volume
-        volume_cap_now
+        # Protect the final fallback. C3 logs showed an intermediate route
+        # volume write before eARC handback. See docs/development/findings.md.
+        [ "$(sound_get)" = "$_sn" ] || return 0
         _sp=$(cat "$PREV" 2>/dev/null)
-        if [ -n "$_sp" ] && ! is_usb "$_sp" && [ "$_sp" != "$_sn" ] && [ "$(sound_get)" = "$_sn" ]; then
-            if sound_handback "$_sp"; then log_change sound-restored "$_sn -> $_sp"
-            else log_change sound-restore-failed "$_sn -> $_sp"; fi
+        if [ -n "$_sp" ] && ! is_usb "$_sp" && [ "$_sp" != "$_sn" ]; then
+            if sound_handback "$_sp"; then
+                log_change sound-restored "$_sn -> $_sp"
+                return 0
+            fi
+            log_change sound-restore-failed "$_sn -> $_sp"
         fi
+        volume_cap_now "$_sn"
         return 0
     fi
     write_file "$PREV" "$_sn"
@@ -1696,19 +1799,26 @@ undo() {
     return 0
 }
 
-# lg_undo: the sound off the USB device first, then LG's switch off and its
-# saved copy cleaned
-lg_undo() {
-    _cur=$(sound_get)
+lg_handback() {
+    _cur=${3:-}
+    if [ -z "$_cur" ]; then _cur=$(sound_get); fi
+    if [ "${1:-}" = require-output ] && [ -z "$_cur" ]; then return 1; fi
     if is_usb "$_cur"; then
         _to=$(cat "$PREV" 2>/dev/null)
-        if [ -z "$_to" ] || is_usb "$_to"; then _to=tv_speaker; fi
+        if [ -z "$_to" ] || is_usb "$_to"; then _to=${2:-tv_speaker}; fi
         if ! sound_handback "$_to"; then
             say "Couldn't move the sound off the USB device (to $_to), so nothing was turned off.  Pick another Sound Out and try again."
             return 1
         fi
         log_change sound-back "$_cur"
     fi
+    return 0
+}
+
+# lg_undo: the sound off the USB device first, then LG's switch off and its
+# saved copy cleaned
+lg_undo() {
+    lg_handback "${1:-}" || return 1
     if configd_up 0 && stock_get; then
         if has_line "$LIVE" "$FLAG" && [ -f "$ADDED" ] && ! has_line "$STOCK" "$FLAG"; then
             backup_db off
